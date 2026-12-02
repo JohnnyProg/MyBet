@@ -43,4 +43,16 @@ class OddsTest {
         assertThatThrownBy(() -> odds(UUID.randomUUID(), 0))
                 .isInstanceOf(IllegalArgumentException.class).hasMessageContaining("0");
     }
+
+    @Test
+    void priceOfEachSelection() {
+        assertThat(version5.price(MatchResult.HOME_WIN)).isEqualByComparingTo("2.10");
+        assertThat(version5.price(MatchResult.DRAW)).isEqualByComparingTo("3.40");
+        assertThat(version5.price(MatchResult.AWAY_WIN)).isEqualByComparingTo("3.00");
+    }
+
+    @Test
+    void priceOfNullSelectionIsRejected() {
+        assertThatThrownBy(() -> version5.price(null)).isInstanceOf(NullPointerException.class);
+    }
 }

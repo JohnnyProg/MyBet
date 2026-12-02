@@ -29,6 +29,16 @@ public record Odds(UUID matchId, String market, BigDecimal home, BigDecimal draw
         }
     }
 
+    /** The price of {@code selection}. */
+    public BigDecimal price(MatchResult selection) {
+        Objects.requireNonNull(selection, "selection must not be null");
+        return switch (selection) {
+            case HOME_WIN -> home;
+            case DRAW -> draw;
+            case AWAY_WIN -> away;
+        };
+    }
+
     /**
      * Whether these odds replace cached odds of the given version: only a strictly newer version
      * does, so duplicate and out-of-order updates are ignored.

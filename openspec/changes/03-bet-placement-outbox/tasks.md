@@ -7,8 +7,8 @@
 
 ## 2. bet-service: domain
 
-- [ ] 2.1 Add `Odds.price(MatchResult)` and extend `OddsTest`; verify the test returns each of the three prices
-- [ ] 2.2 Add `BetStatus` (`PENDING`), `Bet` with `Bet.place(...)` and `restore(...)`, and `MatchClosedException`, `OddsChangedException`, `MatchNotFoundException`, `BetNotFoundException` (design D2); verify `BetTest` covers finished match, `CREATED`/`STARTED` accepted, odds mismatch with current odds, no odds, `2.1` vs `2.10` accepted, bet takes the cached price, stake ≤ 0 and 3-decimal stake rejected; `ArchitectureTest` still passes
+- [x] 2.1 Add `Odds.price(MatchResult)` and extend `OddsTest`; verify the test returns each of the three prices
+- [x] 2.2 Add `BetStatus` (`PENDING`), `Bet` with `Bet.place(...)` and `restore(...)`, and `MatchClosedException`, `OddsChangedException`, `MatchNotFoundException`, `BetNotFoundException` (design D2); verify `BetTest` covers finished match, `CREATED`/`STARTED` accepted, odds mismatch with current odds, no odds, `2.1` vs `2.10` accepted, bet takes the cached price, stake ≤ 0 and 3-decimal stake rejected; `ArchitectureTest` still passes
 
 ## 3. bet-service: application
 
