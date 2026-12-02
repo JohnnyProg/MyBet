@@ -25,6 +25,19 @@ class EventJsonTest {
             {"eventId":"%s","matchId":"%s","market":"1X2","odds":{"1":2.10,"X":3.40,"2":3.00},\
             "version":17,"occurredAt":"2026-12-02T12:00:00Z"}""".formatted(EVENT_ID, MATCH_ID);
 
+    private static final String BET_ID = "9a1c3e5f-7b2d-4f60-8c1e-3d5b7f9a1c3e";
+    private static final String USER_ID = "2e4f6a8c-1b3d-4e5f-9a7b-8c6d4e2f0a1b";
+
+    private static final String DOCUMENTED_BET_PLACED_JSON = """
+            {"eventId":"%s","betId":"%s","userId":"%s","matchId":"%s","selection":"1",\
+            "stake":50.00,"odds":2.10,"occurredAt":"2026-12-02T12:00:00Z"}"""
+            .formatted(EVENT_ID, BET_ID, USER_ID, MATCH_ID);
+
+    private static BetPlacedEvent betPlacedEvent() {
+        return new BetPlacedEvent(UUID.fromString(EVENT_ID), UUID.fromString(BET_ID), UUID.fromString(USER_ID),
+                UUID.fromString(MATCH_ID), "1", new BigDecimal("50"), new BigDecimal("2.1"), OCCURRED);
+    }
+
     private static OddsUpdatedEvent oddsEvent() {
         return new OddsUpdatedEvent(UUID.fromString(EVENT_ID), UUID.fromString(MATCH_ID), Markets.ONE_X_TWO,
                 Map.of("1", new BigDecimal("2.1"), "X", new BigDecimal("3.40"), "2", new BigDecimal("3")),
@@ -53,7 +66,59 @@ class EventJsonTest {
         assertEquals(original, EventJson.read(EventJson.write(original), MatchEvent.class));
     }
 
+    @Test
+    void betPlacedEventSurvivesRoundTrip() {
+        BetPlacedEvent original = betPlacedEvent();
+
+        assertEquals(original, EventJson.read(EventJson.write(original), BetPlacedEvent.class));
+    }
+
     // --- Wire format ---
+
+    @Test
+    void documentedBetPlacedExampleParses() {
+        BetPlacedEvent event = EventJson.read(DOCUMENTED_BET_PLACED_JSON, BetPlacedEvent.class);
+
+        assertEquals(UUID.fromString(BET_ID), event.betId());
+        assertEquals(UUID.fromString(USER_ID), event.userId());
+        assertEquals(UUID.fromString(MATCH_ID), event.matchId());
+        assertEquals("1", event.selection());
+        assertEquals(new BigDecimal("50.00"), event.stake());
+        assertEquals(new BigDecimal("2.10"), event.odds());
+        assertEquals(OCCURRED, event.occurredAt());
+    }
+
+    @Test
+    void betPlacedEventIsWrittenInDocumentedFormat() {
+        assertEquals(DOCUMENTED_BET_PLACED_JSON, EventJson.write(betPlacedEvent()));
+        assertEquals(DOCUMENTED_BET_PLACED_JSON,
+                EventJson.write(EventJson.read(DOCUMENTED_BET_PLACED_JSON, BetPlacedEvent.class)));
+    }
+
+    @Test
+    void betPlacedTimestampIsIsoString() {
+        String json = EventJson.write(betPlacedEvent());
+
+        assertTrue(json.contains("\"occurredAt\":\"2026-12-02T12:00:00Z\""), json);
+    }
+
+    @Test
+    void invalidBetPlacedStakeFailsNamingTheValue() {
+        String json = DOCUMENTED_BET_PLACED_JSON.replace("\"stake\":50.00", "\"stake\":1.005");
+
+        EventSerializationException e = assertThrows(EventSerializationException.class,
+                () -> EventJson.read(json, BetPlacedEvent.class));
+        assertTrue(e.getMessage().contains("1.005"), e.getMessage());
+    }
+
+    @Test
+    void betPlacedWithoutBetIdFails() {
+        String json = DOCUMENTED_BET_PLACED_JSON.replace("\"betId\":\"%s\",".formatted(BET_ID), "");
+
+        EventSerializationException e = assertThrows(EventSerializationException.class,
+                () -> EventJson.read(json, BetPlacedEvent.class));
+        assertTrue(e.getMessage().contains("betId"), e.getMessage());
+    }
 
     @Test
     void documentedExampleParses() {
@@ -133,6 +198,7 @@ class EventJsonTest {
     void malformedJsonFails(String json) {
         assertThrows(EventSerializationException.class, () -> EventJson.read(json, OddsUpdatedEvent.class));
         assertThrows(EventSerializationException.class, () -> EventJson.read(json, MatchEvent.class));
+        assertThrows(EventSerializationException.class, () -> EventJson.read(json, BetPlacedEvent.class));
     }
 
     @Test
