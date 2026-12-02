@@ -6,7 +6,11 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.Map;
+import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -15,6 +19,8 @@ import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import pl.betstream.bet.TestcontainersConfiguration;
@@ -41,6 +47,12 @@ class BetPersistenceIT {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private SpringDataOutboxRepository outbox;
+
+    @Autowired
+    private PlatformTransactionManager transactionManager;
 
     @BeforeEach
     void emptyTables() {
@@ -193,5 +205,59 @@ class BetPersistenceIT {
 
         assertThat(placedBets.findByUser(user)).extracting(Bet::id).containsExactly(newest, high, low);
         assertThat(placedBets.findByUser(UUID.randomUUID())).isEmpty();
+    }
+
+    // --- Relay locking ---
+
+    @Test
+    void lockedPendingRecordsAreSkippedByASecondTransaction() throws Exception {
+        for (int i = 1; i <= 3; i++) {
+            placedBets.add(bet(UUID.randomUUID(), UUID.randomUUID(), "2026-12-02T12:00:0" + i + "Z"));
+        }
+        TransactionTemplate transaction = new TransactionTemplate(transactionManager);
+        CountDownLatch locked = new CountDownLatch(1);
+        CountDownLatch release = new CountDownLatch(1);
+
+        CompletableFuture<List<UUID>> first = CompletableFuture.supplyAsync(() -> transaction.execute(status -> {
+            List<UUID> ids = outbox.lockPending(2).stream().map(OutboxEntity::getId).toList();
+            locked.countDown();
+            await(release);
+            return ids;
+        }));
+        assertThat(locked.await(10, TimeUnit.SECONDS)).isTrue();
+
+        List<UUID> second = transaction.execute(status ->
+                outbox.lockPending(100).stream().map(OutboxEntity::getId).toList());
+        release.countDown();
+        List<UUID> firstIds = first.get(10, TimeUnit.SECONDS);
+
+        assertThat(firstIds).hasSize(2);
+        assertThat(second).hasSize(1).doesNotContainAnyElementsOf(firstIds);
+        List<UUID> oldestFirst = jdbc.queryForList("SELECT id FROM outbox ORDER BY created_at, id", UUID.class);
+        assertThat(firstIds).containsExactlyElementsOf(oldestFirst.subList(0, 2));
+    }
+
+    @Test
+    void sentRecordsAreNotPending() {
+        placedBets.add(bet(UUID.randomUUID(), UUID.randomUUID(), "2026-12-02T12:00:00Z"));
+        new TransactionTemplate(transactionManager).executeWithoutResult(status ->
+                outbox.lockPending(10).forEach(r -> r.markSent(Instant.parse("2026-12-02T12:00:01Z"))));
+
+        assertThat(jdbc.queryForObject("SELECT status FROM outbox", String.class)).isEqualTo("SENT");
+        assertThat(jdbc.queryForObject("SELECT sent_at IS NOT NULL FROM outbox", Boolean.class)).isTrue();
+        List<OutboxEntity> pending = new TransactionTemplate(transactionManager)
+                .execute(status -> outbox.lockPending(10));
+        assertThat(pending).isEmpty();
+    }
+
+    private static void await(CountDownLatch latch) {
+        try {
+            if (!latch.await(10, TimeUnit.SECONDS)) {
+                throw new IllegalStateException("timed out waiting");
+            }
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
     }
 }

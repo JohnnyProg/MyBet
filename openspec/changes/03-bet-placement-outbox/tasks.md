@@ -34,8 +34,8 @@
 
 ## 7. bet-service: outbox relay
 
-- [ ] 7.1 Add `KafkaProducerConfig` (String serializers, `acks=all`, idempotence, timeouts of design D7), `KafkaTopicsConfig` (`bet.placed`, 3 partitions), `@EnableScheduling` and `betstream.outbox.*` properties; verify `./mvnw -pl bet-service test` passes and `ApplicationContextIT` asserts `bet.placed` exists with 3 partitions
-- [ ] 7.2 Add `OutboxRelay` (`TransactionTemplate`, `FOR UPDATE SKIP LOCKED` batch, ordered synchronous sends with timeout, mark `SENT` + `sent_at`, stop on first failure, switchable by `betstream.outbox.enabled`); verify `OutboxRelayTest` (mocked `KafkaTemplate`) covers ordered send with key/payload and marking, failure on the 2nd of 3 rows leaving rows 2–3 pending, and recovery on the next run; and `BetPersistenceIT` shows a second transaction gets none of the rows locked by the first
+- [x] 7.1 Add `KafkaProducerConfig` (String serializers, `acks=all`, idempotence, timeouts of design D7), `KafkaTopicsConfig` (`bet.placed`, 3 partitions), `@EnableScheduling` and `betstream.outbox.*` properties; verify `./mvnw -pl bet-service test` passes and `ApplicationContextIT` asserts `bet.placed` exists with 3 partitions
+- [x] 7.2 Add `OutboxRelay` (`TransactionTemplate`, `FOR UPDATE SKIP LOCKED` batch, ordered synchronous sends with timeout, mark `SENT` + `sent_at`, stop on first failure, switchable by `betstream.outbox.enabled`); verify `OutboxRelayTest` (mocked `KafkaTemplate`) covers ordered send with key/payload and marking, failure on the 2nd of 3 rows leaving rows 2–3 pending, and recovery on the next run; and `BetPersistenceIT` shows a second transaction gets none of the rows locked by the first
 
 ## 8. bet-service: end-to-end and architecture
 
