@@ -12,9 +12,9 @@
 
 ## 3. bet-service: application
 
-- [ ] 3.1 Add ports in `PlaceBet` (command + `PlacementResult`), `GetBet`, `ListUserBets`, and ports out `RateLimiter`, `IdempotencyStore` (`claim` → `Claimed`/`Completed`/`InProgress`/`Mismatch`, `complete`, `release`), `PlacedBets` (`add`, `findById`, `findByUser`; `BetAlreadyExistsException`), plus in-memory fakes in tests; verify `./mvnw -pl bet-service test-compile` passes
-- [ ] 3.2 Add `PlaceBetService` (flow of design D3, SHA-256 fingerprint, deterministic `betId`, release on any failure after claim, duplicate-id backstop of D4) and `RateLimitedException`, `RequestInProgressException`, `IdempotencyKeyReusedException`, `ServiceUnavailableException`; verify `PlaceBetServiceTest` covers every application row of design D10
-- [ ] 3.3 Add `GetBetService` and `ListUserBetsService`; verify unit tests cover found, not found (`BetNotFoundException`) and newest-first ordering from the port
+- [x] 3.1 Add ports in `PlaceBet` (command + `PlacementResult`), `GetBet`, `ListUserBets`, and ports out `RateLimiter`, `IdempotencyStore` (`claim` → `Claimed`/`Completed`/`InProgress`/`Mismatch`, `complete`, `release`), `PlacedBets` (`add`, `findById`, `findByUser`; `BetAlreadyExistsException`), plus in-memory fakes in tests; verify `./mvnw -pl bet-service test-compile` passes
+- [x] 3.2 Add `PlaceBetService` (flow of design D3, SHA-256 fingerprint, deterministic `betId`, release on any failure after claim, duplicate-id backstop of D4) and `RateLimitedException`, `RequestInProgressException`, `IdempotencyKeyReusedException`, `ServiceUnavailableException`; verify `PlaceBetServiceTest` covers every application row of design D10
+- [x] 3.3 Add `GetBetService` and `ListUserBetsService`; verify unit tests cover found, not found (`BetNotFoundException`) and newest-first ordering from the port
 
 ## 4. bet-service: persistence (bets + outbox)
 
