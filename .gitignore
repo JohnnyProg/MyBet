@@ -9,14 +9,18 @@ target/
 *.iml
 *.iws
 *.ipr
-out/
+# IDE output folders only at the repo and module roots, never deeper: a plain "out/" would also
+# ignore source packages such as application/port/out.
+/out/
+/*/out/
 
 # Eclipse / VS Code Java
 .classpath
 .project
 .settings/
 .factorypath
-bin/
+/bin/
+/*/bin/
 .vscode/
 
 # OS files

@@ -22,6 +22,7 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import pl.betstream.bet.application.ServiceUnavailableException;
 import pl.betstream.bet.application.port.out.IdempotencyStore;
 import pl.betstream.bet.application.port.out.MatchRepository;
 import pl.betstream.bet.application.port.out.OddsCache;
@@ -143,5 +144,16 @@ class MatchControllerTest {
                 .andExpect(jsonPath("$.status").value(400));
 
         verifyNoInteractions(oddsCache);
+    }
+
+    @Test
+    void unavailableOddsCacheIs503ProblemDetail() throws Exception {
+        when(oddsCache.find(MATCH)).thenThrow(
+                new ServiceUnavailableException("odds cannot be read: Redis is unavailable", null));
+
+        mvc.perform(get("/matches/{id}/odds", MATCH))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
+                .andExpect(jsonPath("$.detail").value("odds cannot be read: Redis is unavailable; retry later"));
     }
 }

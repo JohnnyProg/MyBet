@@ -50,6 +50,9 @@ public class MatchController {
     @ApiResponse(responseCode = "404", description = "No odds known for the match",
             content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
                     schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "503", description = "Redis (the odds cache) is unavailable",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ProblemDetail.class)))
     public OddsResponse odds(@Parameter(description = "Match id (UUID)") @PathVariable UUID id) {
         return OddsResponse.from(getOdds.get(id));
     }

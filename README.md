@@ -144,7 +144,7 @@ and skipped.
 | Endpoint | Source | Responses |
 |---|---|---|
 | `GET /matches` | PostgreSQL (`bet_db.matches`) | `200`: all matches by kickoff, then id; `[]` if none |
-| `GET /matches/{id}/odds` | Redis only, never the database | `200`: latest odds; `404` if none; `400` if `{id}` is not a UUID |
+| `GET /matches/{id}/odds` | Redis only, never the database | `200`: latest odds; `404` if none; `400` if `{id}` is not a UUID; `503` if Redis is down |
 
 ```bash
 curl -s localhost:8082/matches
@@ -294,7 +294,8 @@ BETSTREAM_OUTBOX_ENABLED=false java -jar bet-service/target/bet-service-0.1.0-SN
 - **Redis unavailable → bets are refused (`503`).** Placing a bet needs Redis three times: the rate
   limit, the idempotency key and the current odds. Without it bet-service could guarantee neither
   "no duplicate bet" nor "the price the user saw", and odds are not stored anywhere else, so it
-  refuses bets instead of accepting them unchecked. Reading bets and matches keeps working.
+  refuses bets instead of accepting them unchecked. `GET /matches/{id}/odds` answers `503` too; reading
+  bets and the match list (PostgreSQL) keeps working.
 - **Transactional outbox for `bet.placed`.** The bet and its event are written in one PostgreSQL
   transaction, and a relay publishes the event afterwards. A bet is therefore never stored without
   its event (or the other way round), even if Kafka is down or the service crashes between the two

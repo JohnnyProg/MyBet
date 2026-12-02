@@ -239,7 +239,7 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
     ProblemDetail serviceUnavailable(ServiceUnavailableException exception) {
         logger.warn("Refusing request: " + exception.getMessage(), exception);
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
-                "bets cannot be placed safely right now; retry later with the same Idempotency-Key");
+                exception.getMessage() + "; retry later");
         problem.setTitle("Service unavailable");
         return problem;
     }

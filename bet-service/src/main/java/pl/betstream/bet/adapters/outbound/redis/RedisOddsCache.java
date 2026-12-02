@@ -7,9 +7,11 @@ import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
 import org.springframework.core.io.ClassPathResource;
+import org.springframework.dao.DataAccessException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.data.redis.core.script.RedisScript;
 import org.springframework.stereotype.Component;
+import pl.betstream.bet.application.ServiceUnavailableException;
 import pl.betstream.bet.application.port.out.OddsCache;
 import pl.betstream.bet.domain.Odds;
 
@@ -18,6 +20,9 @@ import pl.betstream.bet.domain.Odds;
  * {@code version}, {@code market}, {@code 1}, {@code X}, {@code 2} and {@code updatedAt}, readable
  * with {@code redis-cli HGETALL}. Writes go through {@code redis/odds-cas.lua}, which Redis runs
  * atomically, so the version check and the write never interleave with another writer.
+ *
+ * <p>Redis failures are reported as {@link ServiceUnavailableException} (HTTP 503), like the other
+ * Redis adapters: without the cache there are no current odds to serve or to check bets against.
  */
 @Component
 public class RedisOddsCache implements OddsCache {
@@ -39,19 +44,29 @@ public class RedisOddsCache implements OddsCache {
 
     @Override
     public boolean saveIfNewer(Odds odds) {
-        Long written = redis.execute(COMPARE_AND_SET, List.of(key(odds.matchId())),
-                Long.toString(odds.version()),
-                odds.market(),
-                odds.home().toPlainString(),
-                odds.draw().toPlainString(),
-                odds.away().toPlainString(),
-                odds.updatedAt().toString());
+        Long written;
+        try {
+            written = redis.execute(COMPARE_AND_SET, List.of(key(odds.matchId())),
+                    Long.toString(odds.version()),
+                    odds.market(),
+                    odds.home().toPlainString(),
+                    odds.draw().toPlainString(),
+                    odds.away().toPlainString(),
+                    odds.updatedAt().toString());
+        } catch (DataAccessException e) {
+            throw unavailable("written", e);
+        }
         return written != null && written == 1L;
     }
 
     @Override
     public Optional<Odds> find(UUID matchId) {
-        Map<Object, Object> hash = redis.opsForHash().entries(key(matchId));
+        Map<Object, Object> hash;
+        try {
+            hash = redis.opsForHash().entries(key(matchId));
+        } catch (DataAccessException e) {
+            throw unavailable("read", e);
+        }
         if (hash.isEmpty()) {
             return Optional.empty();
         }
@@ -62,5 +77,9 @@ public class RedisOddsCache implements OddsCache {
                 new BigDecimal((String) hash.get("2")),
                 Long.parseLong((String) hash.get("version")),
                 Instant.parse((String) hash.get("updatedAt"))));
+    }
+
+    private static ServiceUnavailableException unavailable(String operation, DataAccessException e) {
+        return new ServiceUnavailableException("odds cannot be " + operation + ": Redis is unavailable", e);
     }
 }
