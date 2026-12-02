@@ -18,7 +18,7 @@ BetStream (Stage 1) has no code yet: the repository holds only OpenSpec planning
 - Add local verification tooling:
   - `scripts/verify.sh` — the single command that runs every check CI runs (build, tests, Compose file validation).
   - `scripts/smoke-infra.sh` — starts the Compose stack and checks Kafka, PostgreSQL isolation, Redis and Kafka UI automatically.
-- Add a GitHub Actions workflow that runs `scripts/verify.sh` on every push to `main` and every pull request.
+- Add a GitHub Actions workflow that runs `scripts/verify.sh` on every push to the default branch (`master`) and every pull request.
 - Add root housekeeping: `.gitignore`, `.env.example`, and a README on how to build, test and run everything locally.
 - Note in the project rules file (`openspec/CLAUDE.md`) that the `adapters/in` / `adapters/out` layers map to the Java packages `adapters.inbound` / `adapters.outbound` (`in` is a Java keyword).
 

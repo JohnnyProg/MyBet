@@ -23,14 +23,14 @@ The CI workflow SHALL perform its checks by running the local verification scrip
 - **THEN** the workflow passes
 
 ### Requirement: Build and test on every change
-A GitHub Actions workflow SHALL run the local verification script with JDK 21 on every push to `main` and on every pull request.
+A GitHub Actions workflow SHALL run the local verification script with JDK 21 on every push to the default branch `master` and on every pull request.
 
 #### Scenario: Pull request is checked
 - **WHEN** a pull request is opened or updated
 - **THEN** the workflow runs and reports its result on the pull request
 
-#### Scenario: Push to main is checked
-- **WHEN** a commit is pushed to `main`
+#### Scenario: Push to the default branch is checked
+- **WHEN** a commit is pushed to `master`
 - **THEN** the workflow runs and reports its result on the commit
 
 ### Requirement: Failures fail the workflow

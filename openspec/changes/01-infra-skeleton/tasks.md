@@ -33,13 +33,13 @@
 ## 6. Local verification and CI
 
 - [x] 6.1 Add `scripts/verify.sh` (design D11: `docker compose config --quiet` + `./mvnw -B -ntp verify`, `set -euo pipefail`); verify it exits 0 on the clean tree and non-zero after temporarily adding a failing test and, separately, after temporarily breaking `docker-compose.yml`
-- [x] 6.2 Add `.github/workflows/ci.yml` (design D12: triggers push `main` + `pull_request`, concurrency group, temurin 21 with Maven cache, runs `./scripts/verify.sh`, uploads Surefire/Failsafe reports with `if: always()`); verify the workflow with `actionlint` (via Docker) and confirm it runs no command that is not in `verify.sh`
+- [x] 6.2 Add `.github/workflows/ci.yml` (design D12: triggers push `master` + `pull_request`, concurrency group, temurin 21 with Maven cache, runs `./scripts/verify.sh`, uploads Surefire/Failsafe reports with `if: always()`); verify the workflow with `actionlint` (via Docker) and confirm it runs no command that is not in `verify.sh`
 
 ## 7. Documentation
 
-- [ ] 7.1 Write root `README.md`: prerequisites (JDK 21, Docker Compose, curl, unzip), module overview with service ports, `./scripts/verify.sh`, `./mvnw verify`, running a service (`spring-boot:run` and `java -jar`) and checking health, `docker compose up -d --wait`, `./scripts/smoke-infra.sh`, infrastructure ports/credentials table, `.env` overrides, reset with `docker compose down -v`, Kafka UI URL, Docker fallback for running `./mvnw` without a local JDK; verify every documented command runs as written from a clean checkout
+- [x] 7.1 Write root `README.md`: prerequisites (JDK 21, Docker Compose, curl, unzip), module overview with service ports, `./scripts/verify.sh`, `./mvnw verify`, running a service (`spring-boot:run` and `java -jar`) and checking health, `docker compose up -d --wait`, `./scripts/smoke-infra.sh`, infrastructure ports/credentials table, `.env` overrides, reset with `docker compose down -v`, Kafka UI URL, Docker fallback for running `./mvnw` without a local JDK; verify every documented command runs as written from a clean checkout
 
 ## Workflow follow-up
 
-- Push to GitHub (branch `main`, or open a PR) and confirm the CI workflow runs green and the test-report artifact is attached; note the current local branch is `master`.
+- Push to GitHub (`master`, or open a PR) and confirm the CI workflow runs green and the test-report artifact is attached.
 - Archive the change after review.

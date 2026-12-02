@@ -8,7 +8,7 @@ Constraints that shape the approach:
 - Project rules (`openspec/CLAUDE.md`): Java 21, Spring Boot 3.x, Maven, hexagonal layout with a Spring/JPA/Kafka-free `domain`, database isolation per service, and "run relevant tests and stop" after each task.
 - Everything CI does must also be doable locally (user requirement); CI is a convenience, not the only gate.
 - Local machine: WSL2 with Docker available but **no JDK and no Maven installed**.
-- Git: current branch is `master`, while the main branch is `main`; CI triggers target `main`.
+- Git: the repository's default (and only) branch is `master`; CI triggers target it.
 
 ## Goals / Non-Goals
 
@@ -107,14 +107,14 @@ common-events/pom.xml          parent=root, jar, no Spring dependencies
 - *Alternatives:* a `Makefile` — less portable on Windows/without make, and adds no value over two scripts; Testcontainers tests for infra — would test throwaway containers, not the Compose stack developers actually use.
 
 ### D12. CI: single job calling `verify.sh`
-- `.github/workflows/ci.yml`, triggers: `push` to `main`, `pull_request`; concurrency group per ref with cancel-in-progress.
+- `.github/workflows/ci.yml`, triggers: `push` to `master` (the default branch), `pull_request`; concurrency group per ref with cancel-in-progress.
 - Steps: checkout → `actions/setup-java` (temurin 21, `cache: maven`) → `./scripts/verify.sh` → `actions/upload-artifact` of `**/target/surefire-reports/` and `**/target/failsafe-reports/` with `if: always()`.
 - No checks exist in CI that are not in `verify.sh` (ci-pipeline spec "CI parity"). `smoke-infra.sh` is not run in CI this stage; it can be added as a second job later without changing the scripts.
 
 ### D13. Bootstrapping without a local JDK/Maven
 - The wrapper is generated once with the official Maven image: `docker run --rm -v "$PWD":/w -w /w maven:3.9-eclipse-temurin-21 mvn -N wrapper:wrapper -Dtype=only-script -Dmaven=<ver>`. The `only-script` type downloads Maven directly with checksum verification and keeps no binary `maven-wrapper.jar` in the repo.
 - The pinned `distributionSha256Sum` is the checksum of the `-bin.zip`. `mvnw` silently switches to the `.tar.gz` when `unzip` is missing, which then fails checksum validation — so `unzip` is a host prerequisite (the `.zip` must stay: `mvnw.cmd` and hosts with `unzip` require it).
-- Running `./mvnw` then requires JDK 21 locally (task 1.1). Fallback documented in README: run any `./mvnw` command inside the same Maven image with the project mounted.
+- Running `./mvnw` then requires JDK 21 locally (task 1.1). Fallback documented in README: run `mvn` (not `./mvnw`) inside `maven:3.9.16-eclipse-temurin-21` with the project mounted. The image ships the same Maven version but no `unzip`, so the wrapper's checksum check would fail there.
 
 ## Risks / Trade-offs
 
@@ -125,7 +125,6 @@ common-events/pom.xml          parent=root, jar, no Spring dependencies
 - [Kafka `CLUSTER_ID` is fixed in Compose] → fine for a single dev node; changing it requires `down -v`.
 - [Postgres init script only runs on first start] → README and smoke script output point to `docker compose down -v` to reset.
 - [Smoke script depends on container exec and Docker networking details] → keeps host requirements to Docker + `curl`; failures print which check failed and the command used.
-- [Branch is `master` but CI listens on `main`] → pushes to `master` will only be checked via PRs; user renames the branch or adjusts the trigger.
 
 ## Migration Plan
 
