@@ -1,5 +1,7 @@
 package pl.betstream.bet.config;
 
+import java.time.Clock;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import pl.betstream.bet.application.GetOddsService;
@@ -11,7 +13,13 @@ import pl.betstream.bet.application.port.out.OddsCache;
 
 /** Wires the use cases (plain Java) to their ports' adapters. */
 @Configuration
+@EnableConfigurationProperties(BetsProperties.class)
 public class ApplicationConfig {
+
+    @Bean
+    Clock clock() {
+        return Clock.systemUTC();
+    }
 
     @Bean
     RecordMatchEventService recordMatchEventService(MatchRepository matches) {

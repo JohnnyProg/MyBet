@@ -23,8 +23,8 @@
 
 ## 5. bet-service: Redis rate limit and idempotency
 
-- [ ] 5.1 Add `BetsProperties` (`betstream.bets.*`, design D11), `rate-limit.lua` and `RedisRateLimiter` (wraps Redis `DataAccessException` in `ServiceUnavailableException`); verify `RedisRateLimiterIT` covers N allowed and N+1 refused, independence per user, the next window allowed again, and a unit test with a failing template shows the wrapping
-- [ ] 5.2 Add `RedisIdempotencyStore` (`SET NX EX` claim, `SET XX EX` complete, `idem-release.lua` compare-and-delete; design D4); verify `RedisIdempotencyStoreIT` covers claim/complete/replay, mismatch, in-progress, release deleting only its own claim, TTLs set, and 20 concurrent claims yielding exactly one `Claimed`
+- [x] 5.1 Add `BetsProperties` (`betstream.bets.*`, design D11), `rate-limit.lua` and `RedisRateLimiter` (wraps Redis `DataAccessException` in `ServiceUnavailableException`); verify `RedisRateLimiterIT` covers N allowed and N+1 refused, independence per user, the next window allowed again, and a unit test with a failing template shows the wrapping
+- [x] 5.2 Add `RedisIdempotencyStore` (`SET NX EX` claim, `SET XX EX` complete, `idem-release.lua` compare-and-delete; design D4); verify `RedisIdempotencyStoreIT` covers claim/complete/replay, mismatch, in-progress, release deleting only its own claim, TTLs set, and 20 concurrent claims yielding exactly one `Claimed`
 
 ## 6. bet-service: REST API
 

@@ -46,3 +46,14 @@ management:
     web:
       exposure:
         include: health
+
+betstream:
+  bets:
+    rate-limit:
+      # POST /bets requests per user per second; more get 429.
+      per-second: 5
+    idempotency:
+      # How long the result of an accepted request is replayed for its Idempotency-Key.
+      ttl: 24h
+      # How long a request in progress holds its key (a crashed request releases it after this).
+      in-progress-ttl: 30s
