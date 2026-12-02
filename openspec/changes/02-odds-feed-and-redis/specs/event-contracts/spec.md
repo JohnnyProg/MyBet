@@ -1,0 +1,82 @@
+# Spec Delta
+
+## Purpose
+
+Defines the Kafka event contracts that BetStream services exchange: which topics exist, how messages are keyed, which fields each payload carries, and the JSON wire format producers and consumers agree on.
+
+## ADDED Requirements
+
+### Requirement: Match lifecycle event
+A `MatchEvent` SHALL carry `eventId` (UUID), `matchId` (UUID), `type` (`CREATED`, `STARTED` or `FINISHED`), `homeTeam`, `awayTeam`, `kickoffAt` and `occurredAt`. A consumer can rebuild the whole match from any single event. `result` (`1`, `X` or `2`) SHALL be present on `FINISHED` and absent on other types.
+
+#### Scenario: Finished event carries the result
+- **WHEN** a `FINISHED` event is created with result `X`
+- **THEN** the event exposes result `X` together with the match's teams and kickoff time
+
+#### Scenario: Finished event without result is rejected
+- **WHEN** a `FINISHED` event is created without a result
+- **THEN** creation fails with an error naming the missing result
+
+#### Scenario: Result on a non-finished event is rejected
+- **WHEN** a `STARTED` event is created with result `1`
+- **THEN** creation fails with an error stating that only finished matches have a result
+
+### Requirement: Odds update event
+An `OddsUpdatedEvent` SHALL carry `eventId` (UUID), `matchId` (UUID), `market` (`1X2`), `odds` with exactly the selections `1`, `X` and `2`, a positive `version`, and `occurredAt`. Each price SHALL be a decimal of at least `1.01`.
+
+#### Scenario: Valid odds update
+- **WHEN** an event is created for market `1X2` with odds `1`: 2.10, `X`: 3.40, `2`: 3.00 and version 17
+- **THEN** the event exposes those three prices and version 17
+
+#### Scenario: Missing selection is rejected
+- **WHEN** an event is created with odds only for `1` and `2`
+- **THEN** creation fails with an error naming the missing selection `X`
+
+#### Scenario: Invalid price or version is rejected
+- **WHEN** an event is created with a price of 1.00 or a version of 0
+- **THEN** creation fails with an error naming the invalid value
+
+### Requirement: Events are immutable
+Event objects SHALL NOT change after creation, including their odds collection.
+
+#### Scenario: Source map changed after creation
+- **GIVEN** an `OddsUpdatedEvent` created from a mutable map of odds
+- **WHEN** the original map is modified afterwards
+- **THEN** the event still returns the original odds
+
+#### Scenario: Odds cannot be modified through the event
+- **WHEN** code tries to put a new entry into the event's odds
+- **THEN** the operation is rejected
+
+### Requirement: Topics and message keys
+Match lifecycle events SHALL be published to topic `match.events` and odds updates to `odds.updated`. Every message on these topics SHALL use the event's `matchId`, as a string, as its key, so all events of one match go to one partition in order.
+
+#### Scenario: Key is the match id
+- **WHEN** any `match.events` or `odds.updated` message is read
+- **THEN** its key equals the `matchId` field of its payload
+
+### Requirement: JSON wire format
+Payloads SHALL be UTF-8 JSON objects using the field names above. Timestamps SHALL be ISO-8601 UTC strings and prices JSON numbers. Payloads SHALL NOT contain type headers or class names, so consumers need no shared class hierarchy. Every event SHALL survive a serialize → deserialize round trip unchanged.
+
+#### Scenario: Round trip
+- **WHEN** a `MatchEvent` or `OddsUpdatedEvent` is serialized to JSON and deserialized again
+- **THEN** the result equals the original event
+
+#### Scenario: Documented example parses
+- **WHEN** the JSON `{"eventId":"…","matchId":"…","market":"1X2","odds":{"1":2.10,"X":3.40,"2":3.00},"version":17,"occurredAt":"2026-12-02T12:00:00Z"}` (with valid UUIDs) is deserialized
+- **THEN** an `OddsUpdatedEvent` with version 17 and price 2.10 for `1` is produced
+
+#### Scenario: Timestamps are readable strings
+- **WHEN** an event is serialized
+- **THEN** `occurredAt` appears as a string such as `"2026-12-02T12:00:00Z"`, not as a number
+
+### Requirement: Tolerant reader
+Consumers SHALL ignore payload fields they do not know, so producers can add optional fields without breaking existing consumers.
+
+#### Scenario: Unknown field
+- **WHEN** a payload containing an extra field `"source":"simulator"` is deserialized
+- **THEN** deserialization succeeds and the known fields are populated
+
+#### Scenario: Malformed payload
+- **WHEN** a payload that is not valid JSON, or that violates the rules above, is deserialized
+- **THEN** deserialization fails with an error instead of producing a partial event

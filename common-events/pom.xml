@@ -12,9 +12,19 @@
 
     <artifactId>common-events</artifactId>
     <name>common-events</name>
-    <description>Kafka event contracts shared by all services. Plain Java: no Spring, JPA or Kafka dependencies.</description>
+    <description>Kafka event contracts shared by all services. Plain Java plus Jackson: no Spring, JPA or Kafka dependencies.</description>
 
     <dependencies>
+        <!-- JSON wire format (EventJson). Jackson is not Spring, JPA or Kafka; versions come from the Boot BOM. -->
+        <dependency>
+            <groupId>com.fasterxml.jackson.core</groupId>
+            <artifactId>jackson-databind</artifactId>
+        </dependency>
+        <dependency>
+            <groupId>com.fasterxml.jackson.datatype</groupId>
+            <artifactId>jackson-datatype-jsr310</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.junit.jupiter</groupId>
             <artifactId>junit-jupiter</artifactId>
