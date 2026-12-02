@@ -6,6 +6,7 @@ import com.tngtech.archunit.core.importer.ImportOption;
 import com.tngtech.archunit.junit.AnalyzeClasses;
 import com.tngtech.archunit.junit.ArchTest;
 import com.tngtech.archunit.lang.ArchRule;
+import pl.betstream.bet.application.port.out.MatchRepository;
 
 /** Enforces the hexagonal rules from openspec/CLAUDE.md (invariant 1). */
 @AnalyzeClasses(packages = "pl.betstream.bet", importOptions = ImportOption.DoNotIncludeTests.class)
@@ -26,4 +27,21 @@ class ArchitectureTest {
             .should().dependOnClassesThat().resideInAnyPackage("..application..", "..adapters..")
             .because("dependencies point inwards: adapters -> application -> domain")
             .allowEmptyShould(true);
+
+    @ArchTest
+    static final ArchRule applicationDoesNotDependOnAdapters = noClasses()
+            .that().resideInAPackage("..application..")
+            .should().dependOnClassesThat().resideInAPackage("..adapters..")
+            .because("dependencies point inwards: adapters -> application -> domain");
+
+    /** live-odds: the odds read path never touches the database (design D4). */
+    @ArchTest
+    static final ArchRule oddsUseCasesDoNotTouchTheDatabase = noClasses()
+            .that().resideInAPackage("..application..")
+            .and().haveSimpleNameContaining("Odds")
+            .should().dependOnClassesThat().belongToAnyOf(MatchRepository.class)
+            .orShould().dependOnClassesThat().resideInAnyPackage(
+                    "..adapters.outbound.persistence..", "jakarta.persistence..", "org.springframework.data.jpa..",
+                    "org.springframework.jdbc..", "java.sql..", "javax.sql..")
+            .because("odds are served from the cache only, never from the database");
 }

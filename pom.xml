@@ -31,7 +31,12 @@
         <!-- Read by spring-boot-starter-parent to set maven.compiler.release. -->
         <java.version>21</java.version>
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
+        <!-- spring-boot:run only runs the service modules (they set this to false), so that
+             ./mvnw -pl <service> -am spring-boot:run builds common-events without trying to run it. -->
+        <spring-boot.run.skip>true</spring-boot.run.skip>
         <archunit.version>1.5.1</archunit.version>
+        <!-- 2.8.x is the springdoc line for Spring Boot 3.5. -->
+        <springdoc.version>2.8.17</springdoc.version>
     </properties>
 
     <dependencyManagement>
@@ -45,6 +50,11 @@
                 <groupId>com.tngtech.archunit</groupId>
                 <artifactId>archunit-junit5</artifactId>
                 <version>${archunit.version}</version>
+            </dependency>
+            <dependency>
+                <groupId>org.springdoc</groupId>
+                <artifactId>springdoc-openapi-starter-webmvc-ui</artifactId>
+                <version>${springdoc.version}</version>
             </dependency>
         </dependencies>
     </dependencyManagement>

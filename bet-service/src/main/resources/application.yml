@@ -1,6 +1,42 @@
 spring:
   application:
     name: bet-service
+  # bet_db on the local Compose stack; override with SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD.
+  datasource:
+    url: jdbc:postgresql://localhost:5432/bet_db
+    username: bet
+    password: bet
+  # Redis on the local Compose stack; override with SPRING_DATA_REDIS_HOST / _PORT.
+  data:
+    redis:
+      host: localhost
+      port: 6379
+  kafka:
+    # The local Compose stack; override with SPRING_KAFKA_BOOTSTRAP_SERVERS.
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: bet-service
+      # First start: read match.events and odds.updated from the earliest retained event.
+      auto-offset-reset: earliest
+      # Payloads are read by EventJson (common-events) in the listeners.
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      # One thread per partition (topics have 3); all events of a match are handled by one thread.
+      concurrency: 3
+  mvc:
+    # Errors as RFC 9457 problem details (application/problem+json), e.g. 400 for a malformed id.
+    problemdetails:
+      enabled: true
+  jpa:
+    # Flyway owns the schema (db/migration); Hibernate only checks the entities match it.
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
 
 server:
   port: 8082

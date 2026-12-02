@@ -13,6 +13,11 @@
     <artifactId>odds-feed</artifactId>
     <name>odds-feed</name>
 
+    <properties>
+        <!-- A runnable service (the root pom skips spring-boot:run elsewhere). -->
+        <spring-boot.run.skip>false</spring-boot.run.skip>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>pl.betstream</groupId>

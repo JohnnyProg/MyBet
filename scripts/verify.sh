@@ -2,7 +2,8 @@
 # Runs every check the CI workflow runs. Green here means green in CI.
 #   1. docker-compose.yml is valid
 #   2. full Maven build with all tests (./mvnw verify)
-# Does not need the infrastructure stack running.
+# Does not need the infrastructure stack running, but needs a Docker daemon: integration tests
+# (*IT) start their own Kafka, PostgreSQL and Redis containers with Testcontainers.
 #
 # Usage: ./scripts/verify.sh [extra Maven arguments, e.g. -pl bet-service -am]
 set -euo pipefail

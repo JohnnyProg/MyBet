@@ -28,28 +28,28 @@
 
 ## 5. bet-service: PostgreSQL persistence
 
-- [ ] 5.1 Add `spring-boot-starter-data-jpa`, `postgresql`, `flyway-core`, `flyway-database-postgresql` (and test deps `spring-boot-testcontainers`, `testcontainers` `postgresql`/`junit-jupiter`, `awaitility`), `db/migration/V1__create_matches.sql` (design D5) and datasource/JPA settings in `application.yml` (`bet_db`, `bet`/`bet`, `ddl-auto=validate`, `open-in-view=false`); verify `./mvnw -pl bet-service -am test-compile` passes
-- [ ] 5.2 Add `MatchEntity`, `SpringDataMatchRepository`, `JpaMatchRepository` (implements `MatchRepository`), and a shared `TestcontainersConfiguration` (PostgreSQL `postgres:17.12-alpine`, `bet_db`/`bet`); verify `MatchPersistenceIT` shows Flyway created `matches`, save/find round trip, ordering by kickoff then id, and the `result_only_when_finished` CHECK rejecting an invalid row
+- [x] 5.1 Add `spring-boot-starter-data-jpa`, `postgresql`, `flyway-core`, `flyway-database-postgresql` (and test deps `spring-boot-testcontainers`, `testcontainers` `postgresql`/`junit-jupiter`, `awaitility`), `db/migration/V1__create_matches.sql` (design D5) and datasource/JPA settings in `application.yml` (`bet_db`, `bet`/`bet`, `ddl-auto=validate`, `open-in-view=false`); verify `./mvnw -pl bet-service -am test-compile` passes
+- [x] 5.2 Add `MatchEntity`, `SpringDataMatchRepository`, `JpaMatchRepository` (implements `MatchRepository`), and a shared `TestcontainersConfiguration` (PostgreSQL `postgres:17.12-alpine`, `bet_db`/`bet`); verify `MatchPersistenceIT` shows Flyway created `matches`, save/find round trip, ordering by kickoff then id, and the `result_only_when_finished` CHECK rejecting an invalid row
 
 ## 6. bet-service: Redis odds cache
 
-- [ ] 6.1 Add `spring-boot-starter-data-redis`, `odds-cas.lua` and `RedisOddsCache` (implements `OddsCache`, design D6), and add Redis `redis:7.4.12-alpine` to `TestcontainersConfiguration`; verify `RedisOddsCacheIT` covers first write, older/equal ignored, newer applied, `find` on a missing key, and 50 concurrent writers in random order ending at version 50 with exactly its prices
+- [x] 6.1 Add `spring-boot-starter-data-redis`, `odds-cas.lua` and `RedisOddsCache` (implements `OddsCache`, design D6), and add Redis `redis:7.4.12-alpine` to `TestcontainersConfiguration`; verify `RedisOddsCacheIT` covers first write, older/equal ignored, newer applied, `find` on a missing key, and 50 concurrent writers in random order ending at version 50 with exactly its prices
 
 ## 7. bet-service: Kafka consumers
 
-- [ ] 7.1 Add `spring-kafka` and Kafka to `TestcontainersConfiguration`; configure the consumer (group `bet-service`, `earliest`, String deserializers, concurrency 3) and `DefaultErrorHandler` (`FixedBackOff(1s, 2)`, `EventSerializationException`/validation not retryable, skipped records logged with topic/partition/offset); add `MatchEventsListener` and `OddsUpdatedListener`; verify listener unit tests (JSON → use-case call, malformed payload throws `EventSerializationException`) pass
+- [x] 7.1 Add `spring-kafka` and Kafka to `TestcontainersConfiguration`; configure the consumer (group `bet-service`, `earliest`, String deserializers, concurrency 3) and `DefaultErrorHandler` (`FixedBackOff(1s, 2)`, `EventSerializationException`/validation not retryable, skipped records logged with topic/partition/offset); add `MatchEventsListener` and `OddsUpdatedListener`; verify listener unit tests (JSON → use-case call, malformed payload throws `EventSerializationException`) pass
 
 ## 8. bet-service: REST API and end-to-end
 
-- [ ] 8.1 Add `springdoc-openapi-starter-webmvc-ui` 2.8.17, `MatchController` (`GET /matches`, `GET /matches/{id}/odds`, OpenAPI annotations incl. 404), DTOs, `ApiExceptionHandler` and `spring.mvc.problemdetails.enabled=true`; verify `@WebMvcTest` tests cover the list with order and `[]`, odds 200, 404 and 400 as `application/problem+json`, and odds served while a `MatchRepository` mock fails on any call
-- [ ] 8.2 Extend `ArchitectureTest` (application must not depend on adapters; odds application classes must not depend on `MatchRepository` or persistence types); verify it passes and fails when a temporary forbidden dependency is added (then removed)
-- [ ] 8.3 Replace `ApplicationContextTest` with `ApplicationContextIT` (Kafka + PostgreSQL + Redis containers; health `UP`; `/v3/api-docs` lists both endpoints with the 404) and add `OddsFlowIT`: odds v3 then v2 → `GET /matches/{id}/odds` returns v3 within 10 s and still v3 afterwards; `CREATED`/`FINISHED` events → `GET /matches`; a malformed message followed by a valid one → valid one applied; verify `./mvnw -pl bet-service -am verify` passes
+- [x] 8.1 Add `springdoc-openapi-starter-webmvc-ui` 2.8.17, `MatchController` (`GET /matches`, `GET /matches/{id}/odds`, OpenAPI annotations incl. 404), DTOs, `ApiExceptionHandler` and `spring.mvc.problemdetails.enabled=true`; verify `@WebMvcTest` tests cover the list with order and `[]`, odds 200, 404 and 400 as `application/problem+json`, and odds served while a `MatchRepository` mock fails on any call
+- [x] 8.2 Extend `ArchitectureTest` (application must not depend on adapters; odds application classes must not depend on `MatchRepository` or persistence types); verify it passes and fails when a temporary forbidden dependency is added (then removed)
+- [x] 8.3 Replace `ApplicationContextTest` with `ApplicationContextIT` (Kafka + PostgreSQL + Redis containers; health `UP`; `/v3/api-docs` lists both endpoints with the 404) and add `OddsFlowIT`: odds v3 then v2 → `GET /matches/{id}/odds` returns v3 within 10 s and still v3 afterwards; `CREATED`/`FINISHED` events → `GET /matches`; a malformed message followed by a valid one → valid one applied; verify `./mvnw -pl bet-service -am verify` passes
 
 ## 9. Full-system check and documentation
 
-- [ ] 9.1 Run odds-feed and bet-service together against the Compose stack; verify `GET /matches` fills up and shows status changes, `GET /matches/{id}/odds` returns increasing versions over time, `redis-cli HGETALL odds:<id>` matches the API, Swagger UI at `http://localhost:8082/swagger-ui.html` lists and calls both endpoints, both health endpoints are `UP`, and `./scripts/smoke-infra.sh` still passes 13/13
-- [ ] 9.2 Update `README.md`: running odds-feed and bet-service against the stack, simulator settings, the API and Swagger UI, inspecting `odds:{matchId}` in Redis, topics and their creator, and that `./scripts/verify.sh` now needs Docker for integration tests; verify every new command runs as written
-- [ ] 9.3 Verify the whole build: `./scripts/verify.sh` exits 0 with unit and integration tests of all modules passing
+- [x] 9.1 Run odds-feed and bet-service together against the Compose stack; verify `GET /matches` fills up and shows status changes, `GET /matches/{id}/odds` returns increasing versions over time, `redis-cli HGETALL odds:<id>` matches the API, Swagger UI at `http://localhost:8082/swagger-ui.html` lists and calls both endpoints, both health endpoints are `UP`, and `./scripts/smoke-infra.sh` still passes 13/13
+- [x] 9.2 Update `README.md`: running odds-feed and bet-service against the stack, simulator settings, the API and Swagger UI, inspecting `odds:{matchId}` in Redis, topics and their creator, and that `./scripts/verify.sh` now needs Docker for integration tests; verify every new command runs as written
+- [x] 9.3 Verify the whole build: `./scripts/verify.sh` exits 0 with unit and integration tests of all modules passing
 
 ## Workflow follow-up
 

@@ -13,6 +13,11 @@
     <artifactId>wallet-service</artifactId>
     <name>wallet-service</name>
 
+    <properties>
+        <!-- A runnable service (the root pom skips spring-boot:run elsewhere). -->
+        <spring-boot.run.skip>false</spring-boot.run.skip>
+    </properties>
+
     <dependencies>
         <dependency>
             <groupId>org.springframework.boot</groupId>
