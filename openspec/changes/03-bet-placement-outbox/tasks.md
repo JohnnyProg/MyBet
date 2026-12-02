@@ -18,8 +18,8 @@
 
 ## 4. bet-service: persistence (bets + outbox)
 
-- [ ] 4.1 Add `db/migration/V2__create_bets_and_outbox.sql` exactly as design D6; verify `BetPersistenceIT` shows Flyway V2 applied, and CHECKs reject stake 0, odds 1.00, selection `3`, status `ACCEPTED`, and a `SENT` row without `sent_at`
-- [ ] 4.2 Add `BetEntity` (`@Version`), `OutboxEntity`, Spring Data repositories, `BetPlacedEventMapper` and `JpaPlacedBets` (one `@Transactional` `add` using `EntityManager.persist` for bet + outbox, reads by id and by user newest first); verify `BetPersistenceIT` covers add → one bet + one `PENDING` outbox row whose key/payload `betId` match, a duplicate id → `BetAlreadyExistsException` with no extra rows, and user ordering
+- [x] 4.1 Add `db/migration/V2__create_bets_and_outbox.sql` exactly as design D6; verify `BetPersistenceIT` shows Flyway V2 applied, and CHECKs reject stake 0, odds 1.00, selection `3`, status `ACCEPTED`, and a `SENT` row without `sent_at`
+- [x] 4.2 Add `BetEntity` (`@Version`), `OutboxEntity`, Spring Data repositories, `BetPlacedEventMapper` and `JpaPlacedBets` (one `@Transactional` `add` using `EntityManager.persist` for bet + outbox, reads by id and by user newest first); verify `BetPersistenceIT` covers add → one bet + one `PENDING` outbox row whose key/payload `betId` match, a duplicate id → `BetAlreadyExistsException` with no extra rows, and user ordering
 
 ## 5. bet-service: Redis rate limit and idempotency
 
