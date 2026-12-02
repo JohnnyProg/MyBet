@@ -1,6 +1,19 @@
 spring:
   application:
     name: odds-feed
+  kafka:
+    # The local Compose stack; override with SPRING_KAFKA_BOOTSTRAP_SERVERS.
+    bootstrap-servers: localhost:9092
+    producer:
+      # Payloads are written by EventJson (common-events): plain JSON, no type headers.
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.apache.kafka.common.serialization.StringSerializer
+      properties:
+        # Kafka defaults kept: enable.idempotence=true, acks=all (per-partition order across retries).
+        # A missing broker must not block the simulation thread for the default 60 s.
+        max.block.ms: 2000
+        # Give up on a record (and log it) after 30 s of retries.
+        delivery.timeout.ms: 30000
 
 server:
   port: 8081
@@ -10,3 +23,11 @@ management:
     web:
       exposure:
         include: health
+
+betstream:
+  simulation:
+    matches: 5
+    pre-match-delay: 30s
+    match-duration: 120s
+    odds-interval: 3s
+    tick: 500ms
