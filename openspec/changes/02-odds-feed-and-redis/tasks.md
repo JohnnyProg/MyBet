@@ -22,9 +22,9 @@
 
 ## 4. bet-service: domain and application
 
-- [ ] 4.1 Add `domain.MatchStatus` and `domain.Match` with forward-only `apply(...)` (design D4); verify `MatchTest` covers new match, finish with result, first event not `CREATED`, duplicate and stale events leaving state unchanged, and result never changing
-- [ ] 4.2 Add `domain.Odds` with `supersedes(Long cachedVersion)`; verify `OddsTest` covers older, equal, newer and no cached version
-- [ ] 4.3 Add application ports (`RecordMatchEvent`, `UpdateOdds`, `ListMatches`, `GetOdds`; out: `MatchRepository`, `OddsCache`) and the four services; verify service tests with in-memory fakes pass, and `GetOddsService` depends only on `OddsCache`
+- [x] 4.1 Add `domain.MatchStatus` and `domain.Match` with forward-only `apply(...)` (design D4); verify `MatchTest` covers new match, finish with result, first event not `CREATED`, duplicate and stale events leaving state unchanged, and result never changing
+- [x] 4.2 Add `domain.Odds` with `supersedes(Long cachedVersion)`; verify `OddsTest` covers older, equal, newer and no cached version
+- [x] 4.3 Add application ports (`RecordMatchEvent`, `UpdateOdds`, `ListMatches`, `GetOdds`; out: `MatchRepository`, `OddsCache`) and the four services; verify service tests with in-memory fakes pass, and `GetOddsService` depends only on `OddsCache`
 
 ## 5. bet-service: PostgreSQL persistence
 
