@@ -1,0 +1,48 @@
+schema: spec-driven
+context: |
+  Project: BetStream (event-driven sports betting system, Java 21 + Spring Boot 3).
+  Master blueprint & 9-stage roadmap: ALWAYS read `docs/ARCHITECTURE.md` before proposing a change.
+  Modules: common-events, odds-feed, bet-service, wallet-service, settlement-service.
+  Infra: Single PostgreSQL container with 3 isolated DBs (bet_db, wallet_db, settlement_db),
+  Kafka (KRaft), Redis, OpenTelemetry + Tempo + Prometheus + Grafana.
+  Kafka topics: match.events, odds.updated, bet.placed, wallet.funds-reserved,
+  wallet.funds-rejected, bet.accepted, bet.settled, *.DLT.
+
+rules:
+  proposal:
+    - Reference which stage (1-9) from docs/ARCHITECTURE.md this change implements.
+  design:
+    - Respect hexagonal architecture (domain / application / adapters) and DB isolation.
+    - Explicitly list any new or modified contracts in common-events before service logic.
+  tasks:
+    - Keep tasks small and sequential so a human can review git diff after each task.
+# Project context (optional)
+# Add only constraints that should guide OpenSpec artifacts and workflows.
+# Include constraints an agent cannot infer by reading the code.
+# Keep general project documentation and discoverable codebase facts out.
+# Example:
+#   context: |
+#     Designs and tasks must cover Windows, macOS, and Linux
+#     Write all artifacts in Spanish
+
+# Per-artifact rules (optional)
+# Add custom rules for specific artifacts.
+# Example:
+#   rules:
+#     proposal:
+#       - Keep proposals under 500 words
+#       - Always state what is out of scope
+#     tasks:
+#       - Break tasks into chunks of max 2 hours
+
+# Per-operation guidance (optional)
+# Add advisory guidance for how apply and archive work should be conducted.
+# This is separate from artifact rules above.
+# Example:
+#   operations:
+#     apply:
+#       guidance:
+#         - Keep test summaries concise
+#     archive:
+#       guidance:
+#         - Summarize the archive outcome before finishing

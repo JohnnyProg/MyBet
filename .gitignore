@@ -1,0 +1,28 @@
+# Maven build output
+target/
+
+# Local environment overrides (copy from .env.example)
+.env
+
+# IntelliJ IDEA
+.idea/
+*.iml
+*.iws
+*.ipr
+out/
+
+# Eclipse / VS Code Java
+.classpath
+.project
+.settings/
+.factorypath
+bin/
+.vscode/
+
+# OS files
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# Logs
+*.log

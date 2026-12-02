@@ -1,0 +1,12 @@
+spring:
+  application:
+    name: settlement-service
+
+server:
+  port: 8084
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health
