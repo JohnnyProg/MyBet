@@ -22,8 +22,11 @@ import org.springframework.dao.DataAccessResourceFailureException;
 import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
+import pl.betstream.bet.application.port.out.IdempotencyStore;
 import pl.betstream.bet.application.port.out.MatchRepository;
 import pl.betstream.bet.application.port.out.OddsCache;
+import pl.betstream.bet.application.port.out.PlacedBets;
+import pl.betstream.bet.application.port.out.RateLimiter;
 import pl.betstream.bet.config.ApplicationConfig;
 import pl.betstream.bet.domain.Match;
 import pl.betstream.bet.domain.MatchResult;
@@ -44,6 +47,16 @@ class MatchControllerTest {
 
     @MockitoBean
     private OddsCache oddsCache;
+
+    // Needed by the bet use cases in ApplicationConfig; unused here.
+    @MockitoBean
+    private RateLimiter rateLimiter;
+
+    @MockitoBean
+    private IdempotencyStore idempotencyStore;
+
+    @MockitoBean
+    private PlacedBets placedBets;
 
     private static final UUID MATCH = UUID.fromString("0c7d2e5a-3b9f-4c11-8e2d-6a5b4c3d2e1f");
 

@@ -4,12 +4,18 @@ import java.time.Clock;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
+import pl.betstream.bet.application.GetBetService;
 import pl.betstream.bet.application.GetOddsService;
+import pl.betstream.bet.application.ListUserBetsService;
+import pl.betstream.bet.application.PlaceBetService;
 import pl.betstream.bet.application.ListMatchesService;
 import pl.betstream.bet.application.RecordMatchEventService;
 import pl.betstream.bet.application.UpdateOddsService;
+import pl.betstream.bet.application.port.out.IdempotencyStore;
 import pl.betstream.bet.application.port.out.MatchRepository;
 import pl.betstream.bet.application.port.out.OddsCache;
+import pl.betstream.bet.application.port.out.PlacedBets;
+import pl.betstream.bet.application.port.out.RateLimiter;
 
 /** Wires the use cases (plain Java) to their ports' adapters. */
 @Configuration
@@ -39,5 +45,21 @@ public class ApplicationConfig {
     @Bean
     GetOddsService getOddsService(OddsCache cache) {
         return new GetOddsService(cache);
+    }
+
+    @Bean
+    PlaceBetService placeBetService(RateLimiter rateLimiter, IdempotencyStore idempotency, MatchRepository matches,
+            OddsCache oddsCache, PlacedBets placedBets, Clock clock) {
+        return new PlaceBetService(rateLimiter, idempotency, matches, oddsCache, placedBets, clock);
+    }
+
+    @Bean
+    GetBetService getBetService(PlacedBets placedBets) {
+        return new GetBetService(placedBets);
+    }
+
+    @Bean
+    ListUserBetsService listUserBetsService(PlacedBets placedBets) {
+        return new ListUserBetsService(placedBets);
     }
 }

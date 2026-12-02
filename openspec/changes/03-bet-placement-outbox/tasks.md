@@ -28,9 +28,9 @@
 
 ## 6. bet-service: REST API
 
-- [ ] 6.1 Add `spring-boot-starter-validation` to `bet-service/pom.xml`; verify `./mvnw -pl bet-service -am test-compile` passes and `dependency:tree` shows Hibernate Validator
-- [ ] 6.2 Wire the new services in `ApplicationConfig` (plus a `Clock` bean); add `BetController` `POST /bets` (headers, `PlaceBetRequest` validation, 202 + `Location`) and the `ApiExceptionHandler` mappings of design D8, with OpenAPI annotations; verify `@WebMvcTest` `BetControllerTest` covers 202, each 400 case of bet-placement "Request validation" and "User identification" (field named in `errors`), 404, both 409 reasons with `currentOdds`/`version`, 409 in progress, 422, 429 with `Retry-After`, 503
-- [ ] 6.3 Add `GET /bets/{id}` and `UserBetsController` `GET /users/{id}/bets` with `BetResponse` and OpenAPI annotations; verify `@WebMvcTest` tests cover 200 with scale-2 amounts, 404 and 400 as `application/problem+json`, newest-first list and `[]`
+- [x] 6.1 Add `spring-boot-starter-validation` to `bet-service/pom.xml`; verify `./mvnw -pl bet-service -am test-compile` passes and `dependency:tree` shows Hibernate Validator
+- [x] 6.2 Wire the new services in `ApplicationConfig` (plus a `Clock` bean); add `BetController` `POST /bets` (headers, `PlaceBetRequest` validation, 202 + `Location`) and the `ApiExceptionHandler` mappings of design D8, with OpenAPI annotations; verify `@WebMvcTest` `BetControllerTest` covers 202, each 400 case of bet-placement "Request validation" and "User identification" (field named in `errors`), 404, both 409 reasons with `currentOdds`/`version`, 409 in progress, 422, 429 with `Retry-After`, 503
+- [x] 6.3 Add `GET /bets/{id}` and `UserBetsController` `GET /users/{id}/bets` with `BetResponse` and OpenAPI annotations; verify `@WebMvcTest` tests cover 200 with scale-2 amounts, 404 and 400 as `application/problem+json`, newest-first list and `[]`
 
 ## 7. bet-service: outbox relay
 
