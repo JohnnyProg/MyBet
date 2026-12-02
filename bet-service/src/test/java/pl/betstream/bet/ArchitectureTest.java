@@ -34,6 +34,13 @@ class ArchitectureTest {
             .should().dependOnClassesThat().resideInAPackage("..adapters..")
             .because("dependencies point inwards: adapters -> application -> domain");
 
+    /** bet-placement design D2: contract types (common-events) enter bet-service only at its adapters. */
+    @ArchTest
+    static final ArchRule coreDoesNotDependOnEventContracts = noClasses()
+            .that().resideInAnyPackage("..domain..", "..application..")
+            .should().dependOnClassesThat().resideInAPackage("pl.betstream.events..")
+            .because("Kafka payloads are built and read in the adapters; the core uses its own types");
+
     /** live-odds: the odds read path never touches the database (design D4). */
     @ArchTest
     static final ArchRule oddsUseCasesDoNotTouchTheDatabase = noClasses()

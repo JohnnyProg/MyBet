@@ -39,15 +39,15 @@
 
 ## 8. bet-service: end-to-end and architecture
 
-- [ ] 8.1 Extend `ArchitectureTest` (domain and application must not depend on `pl.betstream.events`); verify it passes and fails when a temporary forbidden import is added (then removed)
-- [ ] 8.2 Add `BetPlacementIT` (all containers; matches and odds fed through Kafka): same `Idempotency-Key` twice → one bet, one outbox row, same `betId`; 10 concurrent same-key requests → one bet; `@MockitoSpyBean` outbox repository failing → 5xx and no bet row; finished match and changed odds → 409; N+1 requests → 429; `GET /bets/{id}` and `GET /users/{id}/bets`; verify it passes
-- [ ] 8.3 Add relay delivery to `BetPlacementIT` (test consumer on `bet.placed`): within 10 s a message whose key is the `betId` and whose payload parses as the matching `BetPlacedEvent`, and the outbox row is `SENT` with `sent_at`; extend `ApplicationContextIT` so `/v3/api-docs` lists `POST /bets` (with both headers and 202/409/429), `GET /bets/{id}` (with 404) and `GET /users/{id}/bets`; verify `./mvnw -pl bet-service -am verify` passes
+- [x] 8.1 Extend `ArchitectureTest` (domain and application must not depend on `pl.betstream.events`); verify it passes and fails when a temporary forbidden import is added (then removed)
+- [x] 8.2 Add `BetPlacementIT` (all containers; matches and odds fed through Kafka): same `Idempotency-Key` twice → one bet, one outbox row, same `betId`; 10 concurrent same-key requests → one bet; `@MockitoSpyBean` outbox repository failing → 5xx and no bet row; finished match and changed odds → 409; N+1 requests → 429; `GET /bets/{id}` and `GET /users/{id}/bets`; verify it passes
+- [x] 8.3 Add relay delivery to `BetPlacementIT` (test consumer on `bet.placed`): within 10 s a message whose key is the `betId` and whose payload parses as the matching `BetPlacedEvent`, and the outbox row is `SENT` with `sent_at`; extend `ApplicationContextIT` so `/v3/api-docs` lists `POST /bets` (with both headers and 202/409/429), `GET /bets/{id}` (with 404) and `GET /users/{id}/bets`; verify `./mvnw -pl bet-service -am verify` passes
 
 ## 9. Full-system check and documentation
 
-- [ ] 9.1 Update `README.md`: placing a bet with `curl` (headers, body, 202/409/429 examples), reading bets, inspecting `bets`/`outbox` in Postgres, `bet.placed` in Kafka UI and `idem:*`/`rl:*` in Redis, the `betstream.bets.*`/`betstream.outbox.*` settings, and a "Design decisions" entry for "Redis unavailable → reject bets (503)", outbox and deterministic `betId`; verify every new command runs as written
-- [ ] 9.2 Run odds-feed and bet-service against the Compose stack: place a bet with odds from `GET /matches/{id}/odds` → 202; repeat with the same key → same `betId`; stale `expectedOdds` → 409 with current odds; 6 quick bets → one 429; the message appears on `bet.placed` in Kafka UI with key `betId` and the outbox row is `SENT`; with `docker compose stop kafka` a new bet stays `PENDING` in `outbox` and is sent after `docker compose start kafka` without restarting bet-service
-- [ ] 9.3 Verify the whole build: `./scripts/verify.sh` exits 0 with unit and integration tests of all modules passing
+- [x] 9.1 Update `README.md`: placing a bet with `curl` (headers, body, 202/409/429 examples), reading bets, inspecting `bets`/`outbox` in Postgres, `bet.placed` in Kafka UI and `idem:*`/`rl:*` in Redis, the `betstream.bets.*`/`betstream.outbox.*` settings, and a "Design decisions" entry for "Redis unavailable → reject bets (503)", outbox and deterministic `betId`; verify every new command runs as written
+- [x] 9.2 Run odds-feed and bet-service against the Compose stack: place a bet with odds from `GET /matches/{id}/odds` → 202; repeat with the same key → same `betId`; stale `expectedOdds` → 409 with current odds; 6 quick bets → one 429; the message appears on `bet.placed` in Kafka UI with key `betId` and the outbox row is `SENT`; with `docker compose stop kafka` a new bet stays `PENDING` in `outbox` and is sent after `docker compose start kafka` without restarting bet-service
+- [x] 9.3 Verify the whole build: `./scripts/verify.sh` exits 0 with unit and integration tests of all modules passing
 
 ## Workflow follow-up
 

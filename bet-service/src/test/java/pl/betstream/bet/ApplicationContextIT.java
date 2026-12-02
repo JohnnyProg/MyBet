@@ -68,6 +68,29 @@ class ApplicationContextIT {
     }
 
     @Test
+    void apiDocsDescribeTheBetEndpoints() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/bets'].post.parameters[?(@.in == 'header')].name",
+                        org.hamcrest.Matchers.containsInAnyOrder("X-User-Id", "Idempotency-Key")))
+                .andExpect(jsonPath("$.paths['/bets'].post.requestBody.content['application/json'].schema['$ref']")
+                        .value(org.hamcrest.Matchers.endsWith("PlaceBetRequest")))
+                .andExpect(jsonPath("$.paths['/bets'].post.responses['202']").exists())
+                .andExpect(jsonPath("$.paths['/bets'].post.responses['400']").exists())
+                .andExpect(jsonPath("$.paths['/bets'].post.responses['404']").exists())
+                .andExpect(jsonPath("$.paths['/bets'].post.responses['409']").exists())
+                .andExpect(jsonPath("$.paths['/bets'].post.responses['422']").exists())
+                .andExpect(jsonPath("$.paths['/bets'].post.responses['429']").exists())
+                .andExpect(jsonPath("$.paths['/bets'].post.responses['429'].headers['Retry-After']").exists())
+                .andExpect(jsonPath("$.paths['/bets'].post.responses['503']").exists())
+                .andExpect(jsonPath("$.paths['/bets/{id}'].get.responses['200']").exists())
+                .andExpect(jsonPath("$.paths['/bets/{id}'].get.responses['400']").exists())
+                .andExpect(jsonPath("$.paths['/bets/{id}'].get.responses['404']").exists())
+                .andExpect(jsonPath("$.paths['/users/{id}/bets'].get.responses['200']").exists())
+                .andExpect(jsonPath("$.paths['/users/{id}/bets'].get.responses['400']").exists());
+    }
+
+    @Test
     void swaggerUiIsServed() throws Exception {
         mockMvc.perform(get("/swagger-ui.html"))
                 .andExpect(status().is3xxRedirection());

@@ -259,4 +259,13 @@ class BetControllerTest {
         expectProblem(mvc.perform(postBet(VALID_BODY)), 503)
                 .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(nullValue())));
     }
+
+    @Test
+    void unexpectedFailureIs500ProblemDetail() throws Exception {
+        when(placeBet.place(any())).thenThrow(new IllegalStateException("database down"));
+
+        expectProblem(mvc.perform(postBet(VALID_BODY)), 500)
+                .andExpect(jsonPath("$.detail").value(org.hamcrest.Matchers.not(
+                        org.hamcrest.Matchers.containsString("database down"))));
+    }
 }

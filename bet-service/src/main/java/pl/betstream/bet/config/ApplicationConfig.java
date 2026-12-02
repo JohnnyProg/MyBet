@@ -1,6 +1,7 @@
 package pl.betstream.bet.config;
 
 import java.time.Clock;
+import java.time.Duration;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
@@ -22,9 +23,14 @@ import pl.betstream.bet.application.port.out.RateLimiter;
 @EnableConfigurationProperties(BetsProperties.class)
 public class ApplicationConfig {
 
+    /**
+     * UTC, ticking in whole microseconds: PostgreSQL stores timestamps with microsecond precision,
+     * so a bet's {@code createdAt} reads back exactly as it was written into its {@code bet.placed}
+     * event.
+     */
     @Bean
     Clock clock() {
-        return Clock.systemUTC();
+        return Clock.tick(Clock.systemUTC(), Duration.ofNanos(1_000));
     }
 
     @Bean

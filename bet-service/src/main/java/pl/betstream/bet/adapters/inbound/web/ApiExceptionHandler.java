@@ -243,4 +243,19 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         problem.setTitle("Service unavailable");
         return problem;
     }
+
+    // --- 500 ---
+
+    /**
+     * Anything unexpected (e.g. the database failing while a bet is stored): a problem-details 500
+     * without internals; the cause is logged.
+     */
+    @ExceptionHandler(Exception.class)
+    ProblemDetail unexpected(Exception exception) {
+        logger.error("Unexpected error", exception);
+        ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.INTERNAL_SERVER_ERROR,
+                "the request could not be processed; nothing was stored, retry later with the same Idempotency-Key");
+        problem.setTitle("Internal error");
+        return problem;
+    }
 }

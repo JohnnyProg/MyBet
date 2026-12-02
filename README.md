@@ -131,9 +131,10 @@ type), and publishes again once Kafka is back.
 |---|---|---|---|---|
 | `match.events` | `MatchEvent`: `CREATED` / `STARTED` / `FINISHED`, teams, kickoff, result | `matchId` | odds-feed | `bet-service` |
 | `odds.updated` | `OddsUpdatedEvent`: market `1X2`, prices of `1` / `X` / `2`, version | `matchId` | odds-feed | `bet-service` |
+| `bet.placed` | `BetPlacedEvent`: bet, user, match, selection, stake, odds | `betId` | bet-service (outbox relay) | – (wallet-service from Stage 4) |
 
-odds-feed creates both topics (3 partitions each) on startup if they are missing; the broker never
-creates topics automatically. Payloads are plain JSON without type headers. Watch them in Kafka UI
+odds-feed creates `match.events` and `odds.updated`, and bet-service creates `bet.placed` (3 partitions
+each), on startup if they are missing; the broker never creates topics automatically. Payloads are plain JSON without type headers. Watch them in Kafka UI
 at <http://localhost:8080> (*Topics* → topic → *Messages*). bet-service reads both topics from the
 earliest offset on its first start. An unreadable event is logged with topic, partition and offset
 and skipped.
@@ -174,6 +175,137 @@ The match catalog is in PostgreSQL; Flyway creates its table on bet-service's fi
 ```bash
 docker compose exec postgres psql -U bet -d bet_db -c 'SELECT status, result, count(*) FROM matches GROUP BY 1, 2'
 ```
+
+## Placing bets
+
+bet-service takes bets with `POST /bets`. The user is identified by the `X-User-Id` header (a UUID;
+there is no real authentication yet), and every request carries an `Idempotency-Key` chosen by the
+client (at most 100 characters; use a fresh UUID per bet). The body names the match, the selection
+(`1`, `X` or `2`), the stake (greater than 0, at most 2 decimals) and `expectedOdds`, the price the
+client saw in `GET /matches/{id}/odds`.
+
+```bash
+curl -s localhost:8082/matches/<matchId>/odds              # e.g. "1": 1.85
+curl -si localhost:8082/bets \
+  -H 'Content-Type: application/json' \
+  -H 'X-User-Id: 2e4f6a8c-1b3d-4e5f-9a7b-8c6d4e2f0a1b' \
+  -H 'Idempotency-Key: 7c1e9a52-4b3f-4d8e-9f21-0a6b5c4d3e2f' \
+  -d '{"matchId":"<matchId>","selection":"1","stake":50,"expectedOdds":1.85}'
+# HTTP/1.1 202
+# Location: /bets/373f1eae-1099-38d5-bbeb-d4c200f31028
+# {"betId":"373f1eae-1099-38d5-bbeb-d4c200f31028","status":"PENDING"}
+```
+
+Sending the same request again with the same key returns the same `202` and `betId` and stores
+nothing new, even if the odds have changed since. Every refusal is a problem-details body
+(`application/problem+json`):
+
+| Status | When | Body extras |
+|---|---|---|
+| `202` | bet stored as `PENDING`, or a repeat of an accepted request | `betId`, `status`; header `Location` |
+| `400` | missing or invalid header or field | `errors: [{field, message}]` |
+| `404` | the match is not in the catalog | `matchId` |
+| `409` | the match is `FINISHED` | `reason: MATCH_FINISHED` |
+| `409` | the price of the selection is not `expectedOdds` (or no odds yet) | `reason: ODDS_CHANGED`, `currentOdds`, `version` |
+| `409` | a request with the same key is still being processed | `reason: REQUEST_IN_PROGRESS` |
+| `422` | the key was already used by another user or with another body | – |
+| `429` | more than 5 requests of this user in the current second | header `Retry-After: 1` |
+| `503` | Redis is unavailable (see [Design decisions](#design-decisions)) | – |
+
+```bash
+# stale odds → 409 with the current prices; retry with them (the same key may be reused)
+# {"title":"Odds changed","status":409,"reason":"ODDS_CHANGED","currentOdds":{"1":1.85,"X":3.34,"2":4.77},"version":2,…}
+
+# too many bets in one second → 429
+# HTTP/1.1 429
+# Retry-After: 1
+# {"title":"Too many requests","status":429,"detail":"too many bet requests from user …",…}
+```
+
+A refused request (400, 404, 409 other than "in progress", 422, 5xx) does not bind its key, so the
+client can fix the request and send it again with the same key.
+
+### Reading bets
+
+| Endpoint | Responses |
+|---|---|
+| `GET /bets/{id}` | `200`: the bet; `404` if unknown; `400` if `{id}` is not a UUID |
+| `GET /users/{id}/bets` | `200`: the user's bets, newest first; `[]` if none; `400` if `{id}` is not a UUID |
+
+```bash
+curl -s localhost:8082/bets/373f1eae-1099-38d5-bbeb-d4c200f31028
+# {"id":"373f1eae-…","userId":"2e4f6a8c-…","matchId":"bd9cd251-…","selection":"1","stake":50.00,"odds":1.85,"status":"PENDING","createdAt":"2026-12-02T19:12:51.231266Z"}
+curl -s localhost:8082/users/2e4f6a8c-1b3d-4e5f-9a7b-8c6d4e2f0a1b/bets
+```
+
+### Behind the scenes
+
+A bet and its `bet.placed` event are written to `bet_db` in one transaction: table `bets` and the
+transactional outbox `outbox`. A relay inside bet-service publishes pending outbox records to Kafka
+every 500 ms and marks them `SENT` once Kafka has acknowledged them:
+
+```bash
+docker compose exec postgres psql -U bet -d bet_db -c 'SELECT id, user_id, selection, stake, odds, status, created_at FROM bets ORDER BY created_at DESC LIMIT 5'
+docker compose exec postgres psql -U bet -d bet_db -c 'SELECT aggregate_id, message_key, status, sent_at FROM outbox ORDER BY created_at DESC LIMIT 5'
+docker compose exec postgres psql -U bet -d bet_db -c 'SELECT status, count(*) FROM outbox GROUP BY status'
+```
+
+The messages are on topic `bet.placed` in Kafka UI (<http://localhost:8080>, *Topics* → `bet.placed`
+→ *Messages*), keyed by `betId`, or from the command line:
+
+```bash
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+  --topic bet.placed --from-beginning --property print.key=true --timeout-ms 5000
+```
+
+If Kafka is down, bets are still accepted; their outbox records stay `PENDING` (the relay logs each
+failed attempt) and are published as soon as Kafka is back, without restarting bet-service. Try it
+with `docker compose stop kafka`, place a bet, check `outbox`, then `docker compose start kafka`.
+
+Redis holds the idempotency keys and the rate-limit counters:
+
+```bash
+docker compose exec redis redis-cli --scan --pattern 'idem:*'
+docker compose exec redis redis-cli GET idem:7c1e9a52-4b3f-4d8e-9f21-0a6b5c4d3e2f
+# {"state":"DONE","fingerprint":"3e42d6fd…","betId":"373f1eae-1099-38d5-bbeb-d4c200f31028","status":"PENDING"}
+docker compose exec redis redis-cli TTL idem:7c1e9a52-4b3f-4d8e-9f21-0a6b5c4d3e2f   # ~86400 (24 h)
+docker compose exec redis redis-cli --scan --pattern 'rl:*'   # rl:bets:{userId}:{epochSecond}, gone after 2 s
+```
+
+### Settings
+
+| Property | Default | Meaning |
+|---|---|---|
+| `betstream.bets.rate-limit.per-second` | `5` | `POST /bets` requests per user per second |
+| `betstream.bets.idempotency.ttl` | `24h` | how long an accepted request is replayed for its key |
+| `betstream.bets.idempotency.in-progress-ttl` | `30s` | how long a running request holds its key |
+| `betstream.outbox.enabled` | `true` | run the outbox relay (`false` keeps records `PENDING` for inspection) |
+| `betstream.outbox.poll-interval` | `500ms` | pause between relay runs |
+| `betstream.outbox.batch-size` | `100` | records published per run |
+| `betstream.outbox.send-timeout` | `5s` | how long one send waits for Kafka's acknowledgement |
+
+```bash
+java -jar bet-service/target/bet-service-0.1.0-SNAPSHOT.jar --betstream.bets.rate-limit.per-second=20
+BETSTREAM_OUTBOX_ENABLED=false java -jar bet-service/target/bet-service-0.1.0-SNAPSHOT.jar
+```
+
+## Design decisions
+
+- **Redis unavailable → bets are refused (`503`).** Placing a bet needs Redis three times: the rate
+  limit, the idempotency key and the current odds. Without it bet-service could guarantee neither
+  "no duplicate bet" nor "the price the user saw", and odds are not stored anywhere else, so it
+  refuses bets instead of accepting them unchecked. Reading bets and matches keeps working.
+- **Transactional outbox for `bet.placed`.** The bet and its event are written in one PostgreSQL
+  transaction, and a relay publishes the event afterwards. A bet is therefore never stored without
+  its event (or the other way round), even if Kafka is down or the service crashes between the two
+  steps. Delivery is at-least-once: after a crash between Kafka's acknowledgement and the database
+  commit, an event can be published twice, with the same `eventId`, which consumers use to drop the
+  copy. Several bet-service instances can run: `SELECT … FOR UPDATE SKIP LOCKED` gives each record
+  to one relay at a time.
+- **Deterministic `betId`.** The bet id is derived from the idempotency key (a name-based UUID of
+  `bet:` + key). If Redis loses a key (expired claim after a crash, Redis restarted without
+  persistence), a retry still cannot create a second bet: its insert hits the primary key of
+  `bets`, and bet-service replays the stored bet instead.
 
 ## Local infrastructure
 
