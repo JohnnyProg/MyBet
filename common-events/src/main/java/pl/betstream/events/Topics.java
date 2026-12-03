@@ -15,6 +15,8 @@ public final class Topics {
     public static final String WALLET_FUNDS_REJECTED = "wallet.funds-rejected";
     /** {@link BetAcceptedEvent} payloads, keyed by {@code matchId}, so one match's accepted bets stay in order. */
     public static final String BET_ACCEPTED = "bet.accepted";
+    /** {@link BetSettledEvent} payloads, keyed by {@code betId}. */
+    public static final String BET_SETTLED = "bet.settled";
 
     private Topics() {
     }

@@ -28,6 +28,22 @@ final class Amounts {
         return value.setScale(SCALE, RoundingMode.UNNECESSARY);
     }
 
+    /**
+     * Requires a money amount that may be 0: not null, not negative, at most 2 decimal places
+     * (never rounded silently). Returns it normalised to scale 2.
+     */
+    static BigDecimal requireNonNegativeMoney(String name, BigDecimal value) {
+        Objects.requireNonNull(value, name + " must not be null");
+        if (value.signum() < 0) {
+            throw new IllegalArgumentException(name + " must not be negative but was " + value.toPlainString());
+        }
+        if (value.stripTrailingZeros().scale() > SCALE) {
+            throw new IllegalArgumentException(
+                    name + " must have at most " + SCALE + " decimal places but was " + value.toPlainString());
+        }
+        return value.setScale(SCALE, RoundingMode.UNNECESSARY);
+    }
+
     /** Requires odds of at least {@link OddsUpdatedEvent#MIN_PRICE}; returns them normalised to scale 2. */
     static BigDecimal requireOdds(String name, BigDecimal value) {
         Objects.requireNonNull(value, name + " must not be null");
