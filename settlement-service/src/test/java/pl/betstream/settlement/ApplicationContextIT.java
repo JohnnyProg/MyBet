@@ -8,12 +8,14 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
+import org.springframework.context.annotation.Import;
 import org.springframework.test.web.servlet.MockMvc;
 
-/** The full application context starts without Kafka, PostgreSQL or Redis running. */
+/** The full application context against Kafka and PostgreSQL started by Testcontainers. */
 @SpringBootTest
 @AutoConfigureMockMvc
-class ApplicationContextTest {
+@Import(TestcontainersConfiguration.class)
+class ApplicationContextIT {
 
     @Autowired
     private MockMvc mockMvc;

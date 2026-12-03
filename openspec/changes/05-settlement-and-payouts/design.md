@@ -108,6 +108,7 @@ CREATE TABLE accepted_bets (      -- projection of bet.accepted
 CREATE INDEX accepted_bets_match_idx ON accepted_bets (match_id);
 CREATE TABLE settlements (
     bet_id     uuid          PRIMARY KEY REFERENCES accepted_bets (bet_id),
+    user_id    uuid          NOT NULL,              -- carried so bet.settled needs no join
     match_id   uuid          NOT NULL,
     outcome    varchar(4)    NOT NULL CHECK (outcome IN ('WON','LOST')),
     payout     numeric(20,2) NOT NULL CHECK (payout >= 0),

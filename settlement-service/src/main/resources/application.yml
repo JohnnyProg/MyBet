@@ -1,6 +1,33 @@
 spring:
   application:
     name: settlement-service
+  # settlement_db on the local Compose stack; override with SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD.
+  datasource:
+    url: jdbc:postgresql://localhost:5432/settlement_db
+    username: settlement
+    password: settlement
+  kafka:
+    # The local Compose stack; override with SPRING_KAFKA_BOOTSTRAP_SERVERS.
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: settlement-service
+      # First start: build the projection from the earliest retained bet.accepted and match.events.
+      auto-offset-reset: earliest
+      # Payloads are read by EventJson (common-events) in the listeners.
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      # One thread per partition (topics have 3).
+      concurrency: 3
+  jpa:
+    # Flyway owns the schema (db/migration); Hibernate only checks the entities match it.
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
 
 server:
   port: 8084
@@ -10,3 +37,14 @@ management:
     web:
       exposure:
         include: health
+
+betstream:
+  outbox:
+    # Publish pending outbox records to Kafka (switch off to inspect them in the table).
+    enabled: true
+    # Pause between two relay runs.
+    poll-interval: 500ms
+    # Most records published per run.
+    batch-size: 100
+    # How long one send may wait for Kafka's acknowledgement before the run stops.
+    send-timeout: 5s

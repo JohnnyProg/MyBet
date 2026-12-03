@@ -7,13 +7,13 @@
 
 ## 2. settlement-service: domain
 
-- [ ] 2.1 Add `Outcome`, `Settlement` and `AcceptedBet` with `settle(result, now)` and the truncating payout (design D2). Verify that `AcceptedBetTest` covers every scenario of the bet-settlement "Payout calculation" requirement plus the parameterised rounding table (always scale 2, never rounded up), and that a non-`1/X/2` result is rejected.
+- [x] 2.1 Add `Outcome`, `Settlement` and `AcceptedBet` with `settle(result, now)` and the truncating payout (design D2). Verify that `AcceptedBetTest` covers every scenario of the bet-settlement "Payout calculation" requirement plus the parameterised rounding table (always scale 2, never rounded up), and that a non-`1/X/2` result is rejected.
 
 ## 3. settlement-service: build and persistence
 
-- [ ] 3.1 Add the dependencies of design D10 to `settlement-service/pom.xml` and the datasource, JPA, Kafka and outbox settings to `application.yml`. Add a test `TestcontainersConfiguration` (Postgres `settlement_db`/`settlement`, Kafka without auto-create, topics `bet.accepted` and `match.events`). Replace `ApplicationContextTest` with `ApplicationContextIT` (health UP). Verify that `./mvnw -pl settlement-service -am verify` passes.
-- [ ] 3.2 Add `db/migration/V1__create_settlement_tables.sql` exactly as in design D4 (with the settlements append-only trigger and the outbox). Verify that `SettlementPersistenceIT` shows V1 applied, and that the DB rejects a `WON` with payout 0, a `LOST` with payout > 0, a second settlement of one bet, and `UPDATE`/`DELETE` on `settlements`.
-- [ ] 3.3 Add the application ports (`AcceptedBets`, `Matches` with `lock`/`recordResult`, `Settlements` with `findUnsettled(matchId)`/`add`, `SettlementAnnouncements`, `Transactions`) with in-memory fakes. Add their JPA adapters (`matches` lock via `INSERT … ON CONFLICT DO NOTHING` + `SELECT … FOR UPDATE`) and `SpringTransactions`. Verify that `SettlementPersistenceIT` covers projection insert-if-missing twice → one row, `findUnsettled` excluding settled bets, and the lock blocking a second transaction on the same match.
+- [x] 3.1 Add the dependencies of design D10 to `settlement-service/pom.xml` and the datasource, JPA, Kafka and outbox settings to `application.yml`. Add a test `TestcontainersConfiguration` (Postgres `settlement_db`/`settlement`, Kafka without auto-create, topics `bet.accepted` and `match.events`). Replace `ApplicationContextTest` with `ApplicationContextIT` (health UP). Verify that `./mvnw -pl settlement-service -am verify` passes.
+- [x] 3.2 Add `db/migration/V1__create_settlement_tables.sql` exactly as in design D4 (with the settlements append-only trigger and the outbox). Verify that `SettlementPersistenceIT` shows V1 applied, and that the DB rejects a `WON` with payout 0, a `LOST` with payout > 0, a second settlement of one bet, and `UPDATE`/`DELETE` on `settlements`.
+- [x] 3.3 Add the application ports (`AcceptedBets`, `Matches` with `lock`/`recordResult`, `Settlements` with `findUnsettled(matchId)`/`add`, `SettlementAnnouncements`, `Transactions`) with in-memory fakes. Add their JPA adapters (`matches` lock via `INSERT … ON CONFLICT DO NOTHING` + `SELECT … FOR UPDATE`) and `SpringTransactions`. Verify that `SettlementPersistenceIT` covers projection insert-if-missing twice → one row, `findUnsettled` excluding settled bets, and the lock blocking a second transaction on the same match.
 
 ## 4. settlement-service: settlement flows
 
