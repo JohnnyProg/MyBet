@@ -33,6 +33,37 @@ class EventJsonTest {
             "stake":50.00,"odds":2.10,"occurredAt":"2026-12-02T12:00:00Z"}"""
             .formatted(EVENT_ID, BET_ID, USER_ID, MATCH_ID);
 
+    private static final Instant SAGA_OCCURRED = Instant.parse("2026-12-03T12:00:00Z");
+
+    private static final String DOCUMENTED_FUNDS_RESERVED_JSON = """
+            {"eventId":"%s","betId":"%s","userId":"%s","amount":30.00,"occurredAt":"2026-12-03T12:00:00Z"}"""
+            .formatted(EVENT_ID, BET_ID, USER_ID);
+
+    private static final String DOCUMENTED_FUNDS_REJECTED_JSON = """
+            {"eventId":"%s","betId":"%s","userId":"%s","amount":30.00,"reason":"INSUFFICIENT_FUNDS",\
+            "occurredAt":"2026-12-03T12:00:00Z"}"""
+            .formatted(EVENT_ID, BET_ID, USER_ID);
+
+    private static final String DOCUMENTED_BET_ACCEPTED_JSON = """
+            {"eventId":"%s","betId":"%s","userId":"%s","matchId":"%s","selection":"1",\
+            "stake":50.00,"odds":2.10,"occurredAt":"2026-12-03T12:00:00Z"}"""
+            .formatted(EVENT_ID, BET_ID, USER_ID, MATCH_ID);
+
+    private static WalletFundsReservedEvent fundsReservedEvent() {
+        return new WalletFundsReservedEvent(UUID.fromString(EVENT_ID), UUID.fromString(BET_ID),
+                UUID.fromString(USER_ID), new BigDecimal("30"), SAGA_OCCURRED);
+    }
+
+    private static WalletFundsRejectedEvent fundsRejectedEvent() {
+        return new WalletFundsRejectedEvent(UUID.fromString(EVENT_ID), UUID.fromString(BET_ID),
+                UUID.fromString(USER_ID), new BigDecimal("30"), RejectionReasons.INSUFFICIENT_FUNDS, SAGA_OCCURRED);
+    }
+
+    private static BetAcceptedEvent betAcceptedEvent() {
+        return new BetAcceptedEvent(UUID.fromString(EVENT_ID), UUID.fromString(BET_ID), UUID.fromString(USER_ID),
+                UUID.fromString(MATCH_ID), "1", new BigDecimal("50"), new BigDecimal("2.1"), SAGA_OCCURRED);
+    }
+
     private static BetPlacedEvent betPlacedEvent() {
         return new BetPlacedEvent(UUID.fromString(EVENT_ID), UUID.fromString(BET_ID), UUID.fromString(USER_ID),
                 UUID.fromString(MATCH_ID), "1", new BigDecimal("50"), new BigDecimal("2.1"), OCCURRED);
@@ -73,7 +104,75 @@ class EventJsonTest {
         assertEquals(original, EventJson.read(EventJson.write(original), BetPlacedEvent.class));
     }
 
+    @Test
+    void fundsReservedEventSurvivesRoundTrip() {
+        WalletFundsReservedEvent original = fundsReservedEvent();
+
+        assertEquals(original, EventJson.read(EventJson.write(original), WalletFundsReservedEvent.class));
+    }
+
+    @Test
+    void fundsRejectedEventSurvivesRoundTrip() {
+        WalletFundsRejectedEvent original = fundsRejectedEvent();
+
+        assertEquals(original, EventJson.read(EventJson.write(original), WalletFundsRejectedEvent.class));
+    }
+
+    @Test
+    void betAcceptedEventSurvivesRoundTrip() {
+        BetAcceptedEvent original = betAcceptedEvent();
+
+        assertEquals(original, EventJson.read(EventJson.write(original), BetAcceptedEvent.class));
+    }
+
     // --- Wire format ---
+
+    @Test
+    void documentedFundsReservedExampleParsesAndIsWrittenIdentically() {
+        WalletFundsReservedEvent event = EventJson.read(DOCUMENTED_FUNDS_RESERVED_JSON, WalletFundsReservedEvent.class);
+
+        assertEquals(UUID.fromString(BET_ID), event.betId());
+        assertEquals(UUID.fromString(USER_ID), event.userId());
+        assertEquals(new BigDecimal("30.00"), event.amount());
+        assertEquals(SAGA_OCCURRED, event.occurredAt());
+        assertEquals(DOCUMENTED_FUNDS_RESERVED_JSON, EventJson.write(event));
+        assertEquals(DOCUMENTED_FUNDS_RESERVED_JSON, EventJson.write(fundsReservedEvent()));
+    }
+
+    @Test
+    void documentedFundsRejectedExampleParsesAndIsWrittenIdentically() {
+        WalletFundsRejectedEvent event = EventJson.read(DOCUMENTED_FUNDS_REJECTED_JSON, WalletFundsRejectedEvent.class);
+
+        assertEquals(UUID.fromString(BET_ID), event.betId());
+        assertEquals(new BigDecimal("30.00"), event.amount());
+        assertEquals(RejectionReasons.INSUFFICIENT_FUNDS, event.reason());
+        assertEquals(SAGA_OCCURRED, event.occurredAt());
+        assertEquals(DOCUMENTED_FUNDS_REJECTED_JSON, EventJson.write(event));
+        assertEquals(DOCUMENTED_FUNDS_REJECTED_JSON, EventJson.write(fundsRejectedEvent()));
+    }
+
+    @Test
+    void documentedBetAcceptedExampleParsesAndIsWrittenIdentically() {
+        BetAcceptedEvent event = EventJson.read(DOCUMENTED_BET_ACCEPTED_JSON, BetAcceptedEvent.class);
+
+        assertEquals(UUID.fromString(BET_ID), event.betId());
+        assertEquals(UUID.fromString(MATCH_ID), event.matchId());
+        assertEquals("1", event.selection());
+        assertEquals(new BigDecimal("50.00"), event.stake());
+        assertEquals(new BigDecimal("2.10"), event.odds());
+        assertEquals(SAGA_OCCURRED, event.occurredAt());
+        assertEquals(DOCUMENTED_BET_ACCEPTED_JSON, EventJson.write(event));
+        assertEquals(DOCUMENTED_BET_ACCEPTED_JSON, EventJson.write(betAcceptedEvent()));
+    }
+
+    @Test
+    void unknownRejectionReasonFailsNamingReason() {
+        String json = DOCUMENTED_FUNDS_REJECTED_JSON.replace("INSUFFICIENT_FUNDS", "NO_MONEY");
+
+        EventSerializationException e = assertThrows(EventSerializationException.class,
+                () -> EventJson.read(json, WalletFundsRejectedEvent.class));
+        assertTrue(e.getMessage().contains("reason"), e.getMessage());
+    }
 
     @Test
     void documentedBetPlacedExampleParses() {
@@ -199,6 +298,9 @@ class EventJsonTest {
         assertThrows(EventSerializationException.class, () -> EventJson.read(json, OddsUpdatedEvent.class));
         assertThrows(EventSerializationException.class, () -> EventJson.read(json, MatchEvent.class));
         assertThrows(EventSerializationException.class, () -> EventJson.read(json, BetPlacedEvent.class));
+        assertThrows(EventSerializationException.class, () -> EventJson.read(json, WalletFundsReservedEvent.class));
+        assertThrows(EventSerializationException.class, () -> EventJson.read(json, WalletFundsRejectedEvent.class));
+        assertThrows(EventSerializationException.class, () -> EventJson.read(json, BetAcceptedEvent.class));
     }
 
     @Test

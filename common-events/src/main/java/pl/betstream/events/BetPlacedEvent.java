@@ -1,7 +1,6 @@
 package pl.betstream.events;
 
 import java.math.BigDecimal;
-import java.math.RoundingMode;
 import java.time.Instant;
 import java.util.Objects;
 import java.util.UUID;
@@ -24,33 +23,14 @@ public record BetPlacedEvent(
         BigDecimal odds,
         Instant occurredAt) {
 
-    private static final int SCALE = 2;
-
     public BetPlacedEvent {
         Objects.requireNonNull(eventId, "eventId must not be null");
         Objects.requireNonNull(betId, "betId must not be null");
         Objects.requireNonNull(userId, "userId must not be null");
         Objects.requireNonNull(matchId, "matchId must not be null");
-        Objects.requireNonNull(selection, "selection must not be null");
-        Objects.requireNonNull(stake, "stake must not be null");
-        Objects.requireNonNull(odds, "odds must not be null");
+        selection = Amounts.requireSelection("selection", selection);
+        stake = Amounts.requireMoney("stake", stake);
+        odds = Amounts.requireOdds("odds", odds);
         Objects.requireNonNull(occurredAt, "occurredAt must not be null");
-        if (!Selections.ALL.contains(selection)) {
-            throw new IllegalArgumentException(
-                    "selection must be one of " + Selections.ALL + " but was '" + selection + "'");
-        }
-        if (stake.signum() <= 0) {
-            throw new IllegalArgumentException("stake must be greater than 0 but was " + stake.toPlainString());
-        }
-        if (stake.stripTrailingZeros().scale() > SCALE) {
-            throw new IllegalArgumentException(
-                    "stake must have at most " + SCALE + " decimal places but was " + stake.toPlainString());
-        }
-        if (odds.compareTo(OddsUpdatedEvent.MIN_PRICE) < 0) {
-            throw new IllegalArgumentException(
-                    "odds must be at least " + OddsUpdatedEvent.MIN_PRICE + " but was " + odds.toPlainString());
-        }
-        stake = stake.setScale(SCALE, RoundingMode.UNNECESSARY);
-        odds = odds.setScale(SCALE, RoundingMode.HALF_UP);
     }
 }
