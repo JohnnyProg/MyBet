@@ -128,7 +128,7 @@ class WalletInspectionPersistenceIT {
         UUID id = UUID.randomUUID();
         UUID bet = UUID.randomUUID();
         OutboxEntity row = OutboxEntity.pending(id, bet, "wallet.funds-reserved", bet.toString(),
-                "{\"eventId\":\"" + id + "\"}", Instant.parse(createdAt));
+                "{\"eventId\":\"" + id + "\"}", Instant.parse(createdAt), null);
         if (sent) {
             row.markSent(Instant.parse(createdAt).plusSeconds(1));
         }
@@ -149,6 +149,18 @@ class WalletInspectionPersistenceIT {
         assertThat(found.get(0).messageKey()).isEqualTo(newer.messageKey());
         assertThat(found.get(1).status()).isEqualTo(OutboxState.SENT);
         assertThat(found.get(1).sentAt()).isEqualTo(Instant.parse("2026-12-03T10:00:01Z"));
+    }
+
+    @Test
+    void outboxStoresTheTraceContextOrNull() {
+        UUID traced = UUID.randomUUID();
+        String context = "{\"traceparent\":\"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01\"}";
+        outbox.saveAndFlush(OutboxEntity.pending(traced, UUID.randomUUID(), "wallet.funds-reserved", "k", "{}",
+                Instant.parse("2026-12-03T10:00:00Z"), context));
+        OutboxEntity untraced = storeOutbox("2026-12-03T10:00:01Z", false);
+
+        assertThat(outbox.findById(traced)).get().extracting(OutboxEntity::traceContext).isEqualTo(context);
+        assertThat(outbox.findById(untraced.getId())).get().extracting(OutboxEntity::traceContext).isNull();
     }
 
     @Test

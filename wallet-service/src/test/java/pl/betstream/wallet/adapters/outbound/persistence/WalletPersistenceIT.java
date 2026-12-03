@@ -31,6 +31,7 @@ import pl.betstream.events.WalletFundsRejectedEvent;
 import pl.betstream.events.WalletFundsReservedEvent;
 import pl.betstream.wallet.TestcontainersConfiguration;
 import pl.betstream.wallet.adapters.outbound.outbox.OutboxFundsOutcomes;
+import pl.betstream.wallet.adapters.outbound.outbox.OutboxTraceContext;
 import pl.betstream.wallet.application.ReserveFundsService;
 import pl.betstream.wallet.application.port.in.ReserveFunds;
 import pl.betstream.wallet.application.ConcurrentWalletUpdateException;
@@ -46,7 +47,8 @@ import pl.betstream.wallet.domain.Wallet;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({TestcontainersConfiguration.Postgres.class, JpaWallets.class, JpaLedger.class, SpringTransactions.class,
-        OutboxFundsOutcomes.class, JdbcProcessedEvents.class, WalletPersistenceIT.FixedClock.class})
+        OutboxFundsOutcomes.class, OutboxTraceContext.class, JdbcProcessedEvents.class,
+        WalletPersistenceIT.FixedClock.class})
 class WalletPersistenceIT {
 
     private static final Instant NOW = Instant.parse("2026-12-03T12:00:00Z");

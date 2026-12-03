@@ -16,17 +16,20 @@ import pl.betstream.wallet.application.port.out.FundsOutcomes;
 /**
  * {@link FundsOutcomes} as {@code PENDING} outbox rows keyed by {@code betId}, published later by
  * the {@link OutboxRelay}. Must run inside the caller's transaction, so an outcome is stored
- * together with the balance change or not at all.
+ * together with the balance change or not at all. The record keeps the current trace context (the
+ * {@code bet.placed} listener's span), so the relay continues the bet's trace.
  */
 @Component
 public class OutboxFundsOutcomes implements FundsOutcomes {
 
     private final SpringDataOutboxRepository outbox;
     private final Clock clock;
+    private final OutboxTraceContext traceContext;
 
-    public OutboxFundsOutcomes(SpringDataOutboxRepository outbox, Clock clock) {
+    public OutboxFundsOutcomes(SpringDataOutboxRepository outbox, Clock clock, OutboxTraceContext traceContext) {
         this.outbox = outbox;
         this.clock = clock;
+        this.traceContext = traceContext;
     }
 
     @Override
@@ -48,6 +51,7 @@ public class OutboxFundsOutcomes implements FundsOutcomes {
     }
 
     private void store(UUID eventId, UUID betId, String topic, String payload, Instant now) {
-        outbox.save(OutboxEntity.pending(eventId, betId, topic, betId.toString(), payload, now));
+        outbox.save(OutboxEntity.pending(eventId, betId, topic, betId.toString(), payload, now,
+                traceContext.capture()));
     }
 }

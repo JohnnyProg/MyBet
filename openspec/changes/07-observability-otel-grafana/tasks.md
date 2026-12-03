@@ -10,18 +10,18 @@
 
 ## 2. bet-service: trace context through the outbox
 
-- [ ] 2.1 Flyway `V6__outbox_trace_context.sql` (`ALTER TABLE outbox ADD COLUMN trace_context varchar(512)`); `OutboxEntity` field + `traceContext()` accessor + extra `pending(...)` argument; verify `OutboxRecordsPersistenceIT` round-trips a value and `NULL`
-- [ ] 2.2 `adapters.outbound.outbox.OutboxTraceContext` (`capture()` → JSON of W3C headers or `null`; `restore(stored, name)` → child span or `null` for absent/malformed); verify unit test with `SimpleTracer`/OTel test tracer covers no span, valid, malformed, `tracestate` kept
-- [ ] 2.3 `JpaPlacedBets` and `OutboxAcceptedBets` store `capture()` in the record; verify existing unit/persistence tests pass with updated fixtures
-- [ ] 2.4 `OutboxRelay.send` publishes each record inside its restored span (design D3), unchanged ordering/stop-on-failure; verify `OutboxRelayTest` adds cases for restored context and malformed context (still marked sent)
-- [ ] 2.5 `OutboxTracingIT`: POST `/bets` with a known `traceparent` → outbox row stores that trace id and the `bet.placed` record header `traceparent` has the same trace id; funds-reserved message with header trace T → `bet.accepted` record header has trace T; verify the IT passes
+- [x] 2.1 Flyway `V6__outbox_trace_context.sql` (`ALTER TABLE outbox ADD COLUMN trace_context varchar(512)`); `OutboxEntity` field + `traceContext()` accessor + extra `pending(...)` argument; verify `OutboxRecordsPersistenceIT` round-trips a value and `NULL`
+- [x] 2.2 `adapters.outbound.outbox.OutboxTraceContext` (`capture()` → JSON of W3C headers or `null`; `restore(stored, name)` → child span or `null` for absent/malformed); verify unit test with `SimpleTracer`/OTel test tracer covers no span, valid, malformed, `tracestate` kept
+- [x] 2.3 `JpaPlacedBets` and `OutboxAcceptedBets` store `capture()` in the record; verify existing unit/persistence tests pass with updated fixtures
+- [x] 2.4 `OutboxRelay.send` publishes each record inside its restored span (design D3), unchanged ordering/stop-on-failure; verify `OutboxRelayTest` adds cases for restored context and malformed context (still marked sent)
+- [x] 2.5 `OutboxTracingIT`: POST `/bets` with a known `traceparent` → outbox row stores that trace id and the `bet.placed` record header `traceparent` has the same trace id; funds-reserved message with header trace T → `bet.accepted` record header has trace T; verify the IT passes
 
 ## 3. wallet-service: trace context through the outbox
 
-- [ ] 3.1 Flyway `V4__outbox_trace_context.sql`; `OutboxEntity` field/accessor/`pending(...)` argument; verify persistence round-trip in an existing wallet IT or new persistence test
-- [ ] 3.2 Copy of `OutboxTraceContext` (+ its unit test) in `adapters.outbound.outbox`; `OutboxFundsOutcomes` stores `capture()`; verify unit tests pass
-- [ ] 3.3 `OutboxRelay.send` publishes inside the restored span; relay unit test for restored and malformed context; verify tests pass
-- [ ] 3.4 `OutboxTracingIT`: `bet.placed` with `traceparent` of trace T (funded wallet) → `wallet.funds-reserved` header has trace T; unfunded → `wallet.funds-rejected` header has trace T; malformed `bet.placed` → `bet.placed.DLT` record carries trace T; verify the IT passes
+- [x] 3.1 Flyway `V4__outbox_trace_context.sql`; `OutboxEntity` field/accessor/`pending(...)` argument; verify persistence round-trip in an existing wallet IT or new persistence test
+- [x] 3.2 Copy of `OutboxTraceContext` (+ its unit test) in `adapters.outbound.outbox`; `OutboxFundsOutcomes` stores `capture()`; verify unit tests pass
+- [x] 3.3 `OutboxRelay.send` publishes inside the restored span; relay unit test for restored and malformed context; verify tests pass
+- [x] 3.4 `OutboxTracingIT`: `bet.placed` with `traceparent` of trace T (funded wallet) → `wallet.funds-reserved` header has trace T; unfunded → `wallet.funds-rejected` header has trace T; malformed `bet.placed` → `bet.placed.DLT` record carries trace T; verify the IT passes
 
 ## 4. settlement-service: trace context through the outbox
 

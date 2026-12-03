@@ -31,6 +31,7 @@ import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import pl.betstream.bet.TestcontainersConfiguration;
 import pl.betstream.bet.adapters.outbound.outbox.OutboxAcceptedBets;
+import pl.betstream.bet.adapters.outbound.outbox.OutboxTraceContext;
 import pl.betstream.bet.application.port.out.BetAlreadyExistsException;
 import pl.betstream.bet.domain.Bet;
 import pl.betstream.bet.domain.BetOutcome;
@@ -50,7 +51,7 @@ import pl.betstream.events.EventJson;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({TestcontainersConfiguration.Postgres.class, JpaPlacedBets.class, SpringTransactions.class,
-        OutboxAcceptedBets.class, BetPersistenceIT.FixedClock.class})
+        OutboxAcceptedBets.class, OutboxTraceContext.class, BetPersistenceIT.FixedClock.class})
 class BetPersistenceIT {
 
     private static final Instant NOW = Instant.parse("2026-12-03T12:00:00Z");

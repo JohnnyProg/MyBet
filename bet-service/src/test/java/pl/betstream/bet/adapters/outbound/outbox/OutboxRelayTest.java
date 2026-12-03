@@ -10,6 +10,7 @@ import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.micrometer.tracing.Span;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -41,8 +42,10 @@ class OutboxRelayTest {
     private final SpringDataOutboxRepository repository = mock(SpringDataOutboxRepository.class);
     @SuppressWarnings("unchecked")
     private final KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+    private final OtelTestTracing tracing = new OtelTestTracing();
     private final OutboxRelay relay = new OutboxRelay(repository, kafka, new TransactionTemplate(new NoOpTransactions()),
-            Clock.fixed(NOW, ZoneOffset.UTC), new OutboxProperties(true, null, 100, Duration.ofMillis(200)));
+            Clock.fixed(NOW, ZoneOffset.UTC), new OutboxProperties(true, null, 100, Duration.ofMillis(200)),
+            tracing.outboxTraceContext(), tracing.tracer);
 
     private OutboxEntity a;
     private OutboxEntity b;
@@ -60,8 +63,12 @@ class OutboxRelayTest {
     }
 
     private OutboxEntity record(String key, String createdAt) {
+        return record(key, createdAt, null);
+    }
+
+    private OutboxEntity record(String key, String createdAt, String traceContext) {
         OutboxEntity entity = OutboxEntity.pending(UUID.randomUUID(), UUID.randomUUID(), "bet.placed", key,
-                "{\"payload\":\"" + key + "\"}", Instant.parse(createdAt));
+                "{\"payload\":\"" + key + "\"}", Instant.parse(createdAt), traceContext);
         table.add(entity);
         return entity;
     }
@@ -145,12 +152,64 @@ class OutboxRelayTest {
     void batchSizeLimitsTheRun() {
         when(kafka.send(anyString(), anyString(), anyString())).thenReturn(ok());
         OutboxRelay small = new OutboxRelay(repository, kafka, new TransactionTemplate(new NoOpTransactions()),
-                Clock.fixed(NOW, ZoneOffset.UTC), new OutboxProperties(true, null, 2, null));
+                Clock.fixed(NOW, ZoneOffset.UTC), new OutboxProperties(true, null, 2, null),
+                tracing.outboxTraceContext(), tracing.tracer);
 
         small.relay();
 
         verify(repository).lockPending(2);
         assertThat(c.status()).isEqualTo(OutboxStatus.PENDING);
+    }
+
+    @Test
+    void sendsARecordInsideAChildSpanOfItsStoredTrace() {
+        table.clear();
+        OutboxEntity traced = record("t", "2026-12-02T12:00:04Z",
+                "{\"traceparent\":\"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01\"}");
+        List<String> activeDuringSend = new ArrayList<>();
+        when(kafka.send(anyString(), anyString(), anyString())).thenAnswer(invocation -> {
+            Span current = tracing.tracer.currentSpan();
+            activeDuringSend.add(current == null ? null : current.context().traceId() + "/" + current.context().parentId());
+            return ok();
+        });
+
+        relay.relay();
+
+        assertThat(activeDuringSend).containsExactly("0af7651916cd43dd8448eb211c80319c/b7ad6b7169203331");
+        assertThat(traced.status()).isEqualTo(OutboxStatus.SENT);
+        assertThat(tracing.tracer.currentSpan()).as("span scope closed after the send").isNull();
+    }
+
+    @Test
+    void recordWithoutOrWithMalformedContextIsSentInANewTraceAndMarkedSent() {
+        table.clear();
+        OutboxEntity malformed = record("m", "2026-12-02T12:00:04Z", "{\"traceparent\":\"garbage\"}");
+        OutboxEntity untraced = record("u", "2026-12-02T12:00:05Z", null);
+        List<Span> activeDuringSend = new ArrayList<>();
+        when(kafka.send(anyString(), anyString(), anyString())).thenAnswer(invocation -> {
+            activeDuringSend.add(tracing.tracer.currentSpan());
+            return ok();
+        });
+
+        relay.relay();
+
+        assertThat(activeDuringSend).containsExactly(null, null);
+        verify(kafka).send("bet.placed", "m", "{\"payload\":\"m\"}");
+        assertThat(malformed.status()).isEqualTo(OutboxStatus.SENT);
+        assertThat(untraced.status()).isEqualTo(OutboxStatus.SENT);
+    }
+
+    @Test
+    void failedTracedSendStaysPendingAndClosesItsSpan() {
+        table.clear();
+        OutboxEntity traced = record("t", "2026-12-02T12:00:04Z",
+                "{\"traceparent\":\"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01\"}");
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(failed());
+
+        relay.relay();
+
+        assertThat(traced.status()).isEqualTo(OutboxStatus.PENDING);
+        assertThat(tracing.tracer.currentSpan()).isNull();
     }
 
     /** A transaction manager that does nothing, so TransactionTemplate just runs the callback. */

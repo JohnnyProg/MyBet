@@ -16,17 +16,20 @@ import pl.betstream.events.Topics;
 /**
  * {@link AcceptedBets} as {@code PENDING} outbox rows on {@code bet.accepted}, keyed by
  * {@code matchId} so all accepted bets of a match reach settlement in order; published by the
- * existing {@link OutboxRelay}. Must run inside the caller's transaction.
+ * existing {@link OutboxRelay}. Must run inside the caller's transaction. The record keeps the current
+ * trace context (the {@code wallet.funds-reserved} listener's span), so the relay continues that trace.
  */
 @Component
 public class OutboxAcceptedBets implements AcceptedBets {
 
     private final SpringDataOutboxRepository outbox;
     private final Clock clock;
+    private final OutboxTraceContext traceContext;
 
-    public OutboxAcceptedBets(SpringDataOutboxRepository outbox, Clock clock) {
+    public OutboxAcceptedBets(SpringDataOutboxRepository outbox, Clock clock, OutboxTraceContext traceContext) {
         this.outbox = outbox;
         this.clock = clock;
+        this.traceContext = traceContext;
     }
 
     @Override
@@ -36,6 +39,6 @@ public class OutboxAcceptedBets implements AcceptedBets {
         Instant now = clock.instant();
         String payload = EventJson.write(BetAcceptedEventMapper.toEvent(bet, eventId, now));
         outbox.save(OutboxEntity.pending(eventId, bet.id(), Topics.BET_ACCEPTED, bet.matchId().toString(), payload,
-                now));
+                now, traceContext.capture()));
     }
 }

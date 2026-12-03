@@ -43,7 +43,7 @@ class OutboxRecordsPersistenceIT {
     private OutboxEntity store(String createdAt, boolean sent) {
         UUID id = UUID.randomUUID();
         OutboxEntity row = OutboxEntity.pending(id, UUID.randomUUID(), "bet.placed", id.toString(),
-                "{\"eventId\":\"" + id + "\"}", Instant.parse(createdAt));
+                "{\"eventId\":\"" + id + "\"}", Instant.parse(createdAt), null);
         if (sent) {
             row.markSent(Instant.parse(createdAt).plusSeconds(1));
         }
@@ -79,6 +79,20 @@ class OutboxRecordsPersistenceIT {
 
         assertThat(found).extracting(OutboxRecordView::createdAt)
                 .containsExactly(Instant.parse("2026-12-03T10:00:04Z"), Instant.parse("2026-12-03T10:00:03Z"));
+    }
+
+    @Test
+    void storesTheTraceContextOrNull() {
+        UUID traced = UUID.randomUUID();
+        String context = "{\"traceparent\":\"00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01\"}";
+        outbox.saveAndFlush(OutboxEntity.pending(traced, UUID.randomUUID(), "bet.placed", "k", "{}",
+                Instant.parse("2026-12-03T10:00:00Z"), context));
+        OutboxEntity untraced = store("2026-12-03T10:00:01Z", false);
+
+        assertThat(jdbc.queryForObject("SELECT trace_context FROM outbox WHERE id = ?", String.class, traced))
+                .isEqualTo(context);
+        assertThat(jdbc.queryForObject("SELECT trace_context FROM outbox WHERE id = ?", String.class,
+                untraced.getId())).isNull();
     }
 
     @Test
