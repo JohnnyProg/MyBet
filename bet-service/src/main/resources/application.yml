@@ -57,6 +57,9 @@ betstream:
       ttl: 24h
       # How long a request in progress holds its key (a crashed request releases it after this).
       in-progress-ttl: 30s
+  leaderboard:
+    # Redis sorted set of total winnings (in cents); counted bet ids are kept in <key>:counted.
+    key: leaderboard
   outbox:
     # Publish pending outbox records to Kafka (switch off to inspect them in the table).
     enabled: true

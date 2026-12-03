@@ -23,6 +23,7 @@ import pl.betstream.bet.application.port.in.ListUserBets;
 import pl.betstream.bet.application.port.in.PlaceBet;
 import pl.betstream.bet.domain.Bet;
 import pl.betstream.bet.domain.BetNotFoundException;
+import pl.betstream.bet.domain.BetOutcome;
 import pl.betstream.bet.domain.BetStatus;
 import pl.betstream.bet.domain.MatchResult;
 import pl.betstream.bet.domain.RejectionReason;
@@ -99,6 +100,63 @@ class BetQueryControllersTest {
                         {"id":"%s","userId":"%s","matchId":"%s","selection":"1","stake":50.00,"odds":2.10,
                          "status":"REJECTED","rejectionReason":"INSUFFICIENT_FUNDS",
                          "createdAt":"2026-12-02T12:00:00Z"}""".formatted(BET, USER, MATCH), true));
+    }
+
+    @Test
+    void wonBetCarriesItsPayout() throws Exception {
+        when(getBet.get(BET)).thenReturn(bet(BET, "50", "2.10", "2026-12-02T12:00:00Z").accept()
+                .settle(BetOutcome.WON, new BigDecimal("105")));
+
+        mvc.perform(get("/bets/{id}", BET))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"id":"%s","userId":"%s","matchId":"%s","selection":"1","stake":50.00,"odds":2.10,
+                         "status":"WON","payout":105.00,"createdAt":"2026-12-02T12:00:00Z"}"""
+                        .formatted(BET, USER, MATCH), true))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"payout\":105.00")));
+    }
+
+    @Test
+    void lostBetCarriesZeroPayout() throws Exception {
+        when(getBet.get(BET)).thenReturn(bet(BET, "50", "2.10", "2026-12-02T12:00:00Z").accept()
+                .settle(BetOutcome.LOST, BigDecimal.ZERO));
+
+        mvc.perform(get("/bets/{id}", BET))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.status").value("LOST"))
+                .andExpect(jsonPath("$.rejectionReason").doesNotExist())
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"payout\":0.00")));
+    }
+
+    @Test
+    void unsettledBetsHaveNoPayout() throws Exception {
+        when(getBet.get(BET)).thenReturn(bet(BET, "50", "2.10", "2026-12-02T12:00:00Z").accept());
+
+        mvc.perform(get("/bets/{id}", BET)).andExpect(jsonPath("$.payout").doesNotExist());
+    }
+
+    @Test
+    void userBetsWithAcceptedRejectedAndWonCarryReasonAndPayoutOnlyWhereTheyBelong() throws Exception {
+        UUID accepted = UUID.randomUUID();
+        UUID rejected = UUID.randomUUID();
+        UUID won = UUID.randomUUID();
+        when(listUserBets.list(USER)).thenReturn(List.of(
+                bet(won, "20", "3.00", "2026-12-02T14:00:00Z").accept().settle(BetOutcome.WON, new BigDecimal("60")),
+                bet(rejected, "10", "3.40", "2026-12-02T13:00:00Z").reject(RejectionReason.WALLET_NOT_FOUND),
+                bet(accepted, "50", "2.10", "2026-12-02T12:00:00Z").accept()));
+
+        mvc.perform(get("/users/{id}/bets", USER))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(3))
+                .andExpect(jsonPath("$[0].status").value("WON"))
+                .andExpect(jsonPath("$[0].payout").value(60.00))
+                .andExpect(jsonPath("$[0].rejectionReason").doesNotExist())
+                .andExpect(jsonPath("$[1].status").value("REJECTED"))
+                .andExpect(jsonPath("$[1].rejectionReason").value("WALLET_NOT_FOUND"))
+                .andExpect(jsonPath("$[1].payout").doesNotExist())
+                .andExpect(jsonPath("$[2].status").value("ACCEPTED"))
+                .andExpect(jsonPath("$[2].rejectionReason").doesNotExist())
+                .andExpect(jsonPath("$[2].payout").doesNotExist());
     }
 
     @Test

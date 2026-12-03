@@ -188,6 +188,7 @@ lockMatch(matchId):  INSERT INTO matches (match_id) VALUES (?) ON CONFLICT DO NO
   - Widen `bets_status_check` to the five statuses.
   - `ADD COLUMN payout numeric(20,2)`.
   - Add the check `bets_payout_iff_settled ((status IN ('WON','LOST')) = (payout IS NOT NULL))`.
+  - Add the check `bets_payout_fits_outcome` (`WON ⇒ payout > 0`, `LOST ⇒ payout = 0`), repeating the domain rule.
 - **Code changes:** `BetEntity` gets `payout`; `PlacedBets.updateStatus` also writes the payout; `BetResponse` gets `payout` (`@JsonInclude(NON_NULL)`) and the status schema lists five values.
 
 ### D8. bet-service: `RecordSettlementService` and the leaderboard

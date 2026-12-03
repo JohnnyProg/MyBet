@@ -15,8 +15,11 @@ import java.util.UUID;
  * decimal places (never rounded); stake and odds are kept at scale 2.
  *
  * <p>A bet starts {@link BetStatus#PENDING}; the wallet's outcome makes it {@link #accept accepted}
- * or {@link #reject rejected}, once and for all. A rejected bet, and only a rejected bet, carries
- * its {@link RejectionReason}. Immutable: a transition returns a new bet, a repeat returns this one.
+ * or {@link #reject rejected}, once and for all; an accepted bet is then {@link #settle settled}
+ * {@link BetStatus#WON} or {@link BetStatus#LOST}, also for good. A rejected bet, and only a
+ * rejected bet, carries its {@link RejectionReason}; a settled bet, and only a settled bet, carries
+ * its payout (scale 2; greater than 0 when won, 0 when lost). Immutable: a transition returns a new
+ * bet, a repeat returns this one.
  */
 public final class Bet {
 
@@ -31,10 +34,12 @@ public final class Bet {
     private final BigDecimal odds;
     private final BetStatus status;
     private final Optional<RejectionReason> rejectionReason;
+    private final Optional<BigDecimal> payout;
     private final Instant createdAt;
 
     private Bet(UUID id, UUID userId, UUID matchId, MatchResult selection, BigDecimal stake, BigDecimal odds,
-            BetStatus status, Optional<RejectionReason> rejectionReason, Instant createdAt) {
+            BetStatus status, Optional<RejectionReason> rejectionReason, Optional<BigDecimal> payout,
+            Instant createdAt) {
         this.id = Objects.requireNonNull(id, "id must not be null");
         this.userId = Objects.requireNonNull(userId, "userId must not be null");
         this.matchId = Objects.requireNonNull(matchId, "matchId must not be null");
@@ -47,6 +52,7 @@ public final class Bet {
             throw new IllegalArgumentException("rejectionReason must be present exactly for REJECTED bets, but bet "
                     + id + " is " + status + " with reason " + rejectionReason.map(Enum::name).orElse("none"));
         }
+        this.payout = validPayout(id, status, payout);
         this.createdAt = Objects.requireNonNull(createdAt, "createdAt must not be null");
     }
 
@@ -77,7 +83,8 @@ public final class Bet {
         if (price.compareTo(expectedOdds) != 0) {
             throw new OddsChangedException(match.id(), currentOdds);
         }
-        return new Bet(id, userId, match.id(), selection, stake, price, BetStatus.PENDING, Optional.empty(), now);
+        return new Bet(id, userId, match.id(), selection, stake, price, BetStatus.PENDING, Optional.empty(),
+                Optional.empty(), now);
     }
 
     /**
@@ -88,20 +95,33 @@ public final class Bet {
      */
     public static Bet restore(UUID id, UUID userId, UUID matchId, MatchResult selection, BigDecimal stake,
             BigDecimal odds, BetStatus status, Optional<RejectionReason> rejectionReason, Instant createdAt) {
-        return new Bet(id, userId, matchId, selection, stake, odds, status, rejectionReason, createdAt);
+        return restore(id, userId, matchId, selection, stake, odds, status, rejectionReason, Optional.empty(),
+                createdAt);
     }
 
     /**
-     * The wallet reserved the stake: {@code PENDING -> ACCEPTED}. An accepted bet returns itself, so
-     * callers detect a repeat with {@code result == this}.
+     * Rebuilds a stored bet, including its payout.
+     *
+     * @throws IllegalArgumentException if {@code rejectionReason} or {@code payout} does not fit the
+     *                                  status (see the class description)
+     */
+    public static Bet restore(UUID id, UUID userId, UUID matchId, MatchResult selection, BigDecimal stake,
+            BigDecimal odds, BetStatus status, Optional<RejectionReason> rejectionReason, Optional<BigDecimal> payout,
+            Instant createdAt) {
+        return new Bet(id, userId, matchId, selection, stake, odds, status, rejectionReason, payout, createdAt);
+    }
+
+    /**
+     * The wallet reserved the stake: {@code PENDING -> ACCEPTED}. An accepted bet, and a settled one
+     * (it was accepted before), returns itself, so callers detect a repeat with {@code result == this}.
      *
      * @throws BetAlreadyDecidedException if the bet was rejected
      */
     public Bet accept() {
         return switch (status) {
             case PENDING -> new Bet(id, userId, matchId, selection, stake, odds, BetStatus.ACCEPTED,
-                    Optional.empty(), createdAt);
-            case ACCEPTED -> this;
+                    Optional.empty(), Optional.empty(), createdAt);
+            case ACCEPTED, WON, LOST -> this;
             case REJECTED -> throw new BetAlreadyDecidedException(id, status, BetStatus.ACCEPTED);
         };
     }
@@ -110,16 +130,70 @@ public final class Bet {
      * The wallet could not reserve the stake: {@code PENDING -> REJECTED} with {@code reason}. A
      * rejected bet returns itself (keeping its first reason).
      *
-     * @throws BetAlreadyDecidedException if the bet was accepted
+     * @throws BetAlreadyDecidedException if the bet was accepted (or already settled)
      */
     public Bet reject(RejectionReason reason) {
         Objects.requireNonNull(reason, "reason must not be null");
         return switch (status) {
             case PENDING -> new Bet(id, userId, matchId, selection, stake, odds, BetStatus.REJECTED,
-                    Optional.of(reason), createdAt);
+                    Optional.of(reason), Optional.empty(), createdAt);
             case REJECTED -> this;
-            case ACCEPTED -> throw new BetAlreadyDecidedException(id, status, BetStatus.REJECTED);
+            case ACCEPTED, WON, LOST -> throw new BetAlreadyDecidedException(id, status, BetStatus.REJECTED);
         };
+    }
+
+    /**
+     * The match finished and settlement decided: {@code ACCEPTED -> WON / LOST} with {@code payout}.
+     * A bet already settled with the same outcome and payout returns itself, so callers detect a
+     * repeat with {@code result == this}.
+     *
+     * @throws BetAlreadyDecidedException if the bet is not accepted: still pending, rejected, or
+     *                                    settled with another outcome or payout
+     * @throws IllegalArgumentException   if the payout is negative, has more than 2 decimals, or does
+     *                                    not fit the outcome (greater than 0 when won, 0 when lost)
+     */
+    public Bet settle(BetOutcome outcome, BigDecimal payout) {
+        Objects.requireNonNull(outcome, "outcome must not be null");
+        Objects.requireNonNull(payout, "payout must not be null");
+        BetStatus target = outcome.status();
+        BigDecimal valid = validPayout(id, target, Optional.of(payout)).orElseThrow();
+        return switch (status) {
+            case ACCEPTED -> new Bet(id, userId, matchId, selection, stake, odds, target, Optional.empty(),
+                    Optional.of(valid), createdAt);
+            case WON, LOST -> {
+                if (status == target && this.payout.orElseThrow().compareTo(valid) == 0) {
+                    yield this;
+                }
+                throw new BetAlreadyDecidedException(id, status, target);
+            }
+            case PENDING, REJECTED -> throw new BetAlreadyDecidedException(id, status, target);
+        };
+    }
+
+    /** The payout normalised to scale 2, present exactly for settled statuses and fitting the status. */
+    private static Optional<BigDecimal> validPayout(UUID id, BetStatus status, Optional<BigDecimal> payout) {
+        Objects.requireNonNull(payout, "payout must not be null");
+        boolean settled = status == BetStatus.WON || status == BetStatus.LOST;
+        if (settled != payout.isPresent()) {
+            throw new IllegalArgumentException("payout must be present exactly for WON and LOST bets, but bet " + id
+                    + " is " + status + " with payout " + payout.map(BigDecimal::toPlainString).orElse("none"));
+        }
+        if (payout.isEmpty()) {
+            return payout;
+        }
+        BigDecimal value = payout.get();
+        if (value.stripTrailingZeros().scale() > SCALE) {
+            throw new IllegalArgumentException(
+                    "payout must have at most " + SCALE + " decimal places but was " + value.toPlainString());
+        }
+        if (status == BetStatus.WON && value.signum() <= 0) {
+            throw new IllegalArgumentException("payout must be greater than 0 for a WON bet but was "
+                    + value.toPlainString());
+        }
+        if (status == BetStatus.LOST && value.signum() != 0) {
+            throw new IllegalArgumentException("payout must be 0 for a LOST bet but was " + value.toPlainString());
+        }
+        return Optional.of(value.setScale(SCALE, RoundingMode.UNNECESSARY));
     }
 
     private static BigDecimal validStake(BigDecimal stake) {
@@ -175,6 +249,11 @@ public final class Bet {
         return rejectionReason;
     }
 
+    /** Present exactly when the bet is {@link BetStatus#WON} or {@link BetStatus#LOST}. */
+    public Optional<BigDecimal> payout() {
+        return payout;
+    }
+
     public Instant createdAt() {
         return createdAt;
     }
@@ -183,7 +262,8 @@ public final class Bet {
     public String toString() {
         return "Bet[id=" + id + ", userId=" + userId + ", matchId=" + matchId + ", selection=" + selection.code()
                 + ", stake=" + stake + ", odds=" + odds + ", status=" + status
-                + rejectionReason.map(reason -> ", rejectionReason=" + reason).orElse("") + ", createdAt=" + createdAt
+                + rejectionReason.map(reason -> ", rejectionReason=" + reason).orElse("")
+                + payout.map(value -> ", payout=" + value).orElse("") + ", createdAt=" + createdAt
                 + "]";
     }
 }

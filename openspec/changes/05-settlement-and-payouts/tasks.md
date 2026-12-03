@@ -54,9 +54,9 @@
 
 ## 6. bet-service: settled bets
 
-- [ ] 6.1 Add `WON`/`LOST` to `BetStatus`, the domain `BetOutcome`, `Bet.payout` with its invariant, and `Bet.settle(outcome, payout)` (design D7). Verify that `BetTest` covers both transitions from `ACCEPTED`, a repeat returning the same instance, settling a `PENDING`/`REJECTED` bet or with a contradicting outcome or payout throwing, and the payout invariant in `restore`.
-- [ ] 6.2 Add `db/migration/V4__bet_settlement.sql`, `payout` in `BetEntity`, and payout in `PlacedBets.updateStatus`. Verify that `BetPersistenceIT` shows V4 applied, the status and payout checks, and that a WON update stores the payout.
-- [ ] 6.3 Add `payout` to `BetResponse` (omitted when null; status schema with five values). Verify that `BetQueryControllersTest` covers won and lost bets in `GET /bets/{id}` and the mixed list in `GET /users/{id}/bets`, as in the bet-history delta.
+- [x] 6.1 Add `WON`/`LOST` to `BetStatus`, the domain `BetOutcome`, `Bet.payout` with its invariant, and `Bet.settle(outcome, payout)` (design D7). Verify that `BetTest` covers both transitions from `ACCEPTED`, a repeat returning the same instance, settling a `PENDING`/`REJECTED` bet or with a contradicting outcome or payout throwing, and the payout invariant in `restore`.
+- [x] 6.2 Add `db/migration/V4__bet_settlement.sql`, `payout` in `BetEntity`, and payout in `PlacedBets.updateStatus`. Verify that `BetPersistenceIT` shows V4 applied, the status and payout checks, and that a WON update stores the payout.
+- [x] 6.3 Add `payout` to `BetResponse` (omitted when null; status schema with five values). Verify that `BetQueryControllersTest` covers won and lost bets in `GET /bets/{id}` and the mixed list in `GET /users/{id}/bets`, as in the bet-history delta.
 
 ## 7. bet-service: leaderboard
 

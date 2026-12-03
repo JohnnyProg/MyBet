@@ -24,7 +24,7 @@ import pl.betstream.bet.application.port.out.RateLimiter;
 
 /** Wires the use cases (plain Java) to their ports' adapters. */
 @Configuration
-@EnableConfigurationProperties(BetsProperties.class)
+@EnableConfigurationProperties({BetsProperties.class, LeaderboardProperties.class})
 public class ApplicationConfig {
 
     /**

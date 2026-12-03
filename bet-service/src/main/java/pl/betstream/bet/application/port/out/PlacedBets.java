@@ -16,7 +16,7 @@ public interface PlacedBets {
     void add(Bet bet);
 
     /**
-     * Stores the bet's new status (and rejection reason). Joins the caller's {@link Transactions
+     * Stores the bet's new status (and rejection reason or payout). Joins the caller's {@link Transactions
      * transaction}; fails if the bet was changed by another transaction since this one read it.
      *
      * @throws IllegalStateException if the bet does not exist

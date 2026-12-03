@@ -16,7 +16,7 @@ import pl.betstream.bet.domain.BetStatus;
 import pl.betstream.bet.domain.MatchResult;
 import pl.betstream.bet.domain.RejectionReason;
 
-/** Row of {@code bets} (migrations V2, V3). Mapped to and from {@link Bet}; JPA stays out of the domain. */
+/** Row of {@code bets} (migrations V2, V3, V4). Mapped to and from {@link Bet}; JPA stays out of the domain. */
 @Entity
 @Table(name = "bets")
 public class BetEntity {
@@ -49,6 +49,10 @@ public class BetEntity {
     @Column(name = "rejection_reason", length = 32)
     private RejectionReason rejectionReason;
 
+    /** Set exactly when {@code status} is {@code WON} or {@code LOST}. */
+    @Column(precision = 20, scale = 2)
+    private BigDecimal payout;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
@@ -71,18 +75,20 @@ public class BetEntity {
         entity.odds = bet.odds();
         entity.status = bet.status();
         entity.rejectionReason = bet.rejectionReason().orElse(null);
+        entity.payout = bet.payout().orElse(null);
         entity.createdAt = bet.createdAt();
         return entity;
     }
 
-    /** Copies the decision of {@code bet}; the version is left to JPA. */
+    /** Copies the decision (or settlement) of {@code bet}; the version is left to JPA. */
     void applyStatus(Bet bet) {
         this.status = bet.status();
         this.rejectionReason = bet.rejectionReason().orElse(null);
+        this.payout = bet.payout().orElse(null);
     }
 
     Bet toDomain() {
         return Bet.restore(id, userId, matchId, MatchResult.fromCode(selection), stake, odds, status,
-                Optional.ofNullable(rejectionReason), createdAt);
+                Optional.ofNullable(rejectionReason), Optional.ofNullable(payout), createdAt);
     }
 }

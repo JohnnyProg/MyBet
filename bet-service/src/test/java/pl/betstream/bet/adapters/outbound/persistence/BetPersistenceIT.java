@@ -33,6 +33,7 @@ import pl.betstream.bet.TestcontainersConfiguration;
 import pl.betstream.bet.adapters.outbound.outbox.OutboxAcceptedBets;
 import pl.betstream.bet.application.port.out.BetAlreadyExistsException;
 import pl.betstream.bet.domain.Bet;
+import pl.betstream.bet.domain.BetOutcome;
 import pl.betstream.bet.domain.BetStatus;
 import pl.betstream.bet.domain.MatchResult;
 import pl.betstream.bet.domain.RejectionReason;
@@ -352,6 +353,89 @@ class BetPersistenceIT {
         assertThat(event.odds()).isEqualTo(new BigDecimal("2.10"));
         assertThat(event.occurredAt()).isEqualTo(NOW);
         assertThat(count("outbox")).as("bet.placed + bet.accepted").isEqualTo(2);
+    }
+
+    // --- V4: settlement ---
+
+    @Test
+    void flywayAppliedV4() {
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE version = '4' AND success", Integer.class))
+                .isEqualTo(1);
+    }
+
+    private void insertSettledRow(String status, String payout) {
+        jdbc.update("""
+                INSERT INTO bets (id, user_id, match_id, selection, stake, odds, status, payout, created_at)
+                VALUES (?, ?, ?, '1', 50, 2.10, ?, ?::numeric, now())""",
+                UUID.randomUUID(), UUID.randomUUID(), UUID.randomUUID(), status, payout);
+    }
+
+    @Test
+    void settledRowsAreAccepted() {
+        insertSettledRow("WON", "105.00");
+        insertSettledRow("LOST", "0.00");
+
+        assertThat(count("bets")).isEqualTo(2);
+    }
+
+    @Test
+    void checkRejectsSettledBetWithoutPayout() {
+        assertThatThrownBy(() -> insertSettledRow("WON", null))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("bets_payout_iff_settled");
+        assertThatThrownBy(() -> insertSettledRow("LOST", null))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("bets_payout_iff_settled");
+    }
+
+    @Test
+    void checkRejectsPayoutOnAnUnsettledBet() {
+        // Violates both bets_payout_iff_settled and bets_payout_fits_outcome; PostgreSQL names the first it checks.
+        assertThatThrownBy(() -> insertSettledRow("ACCEPTED", "10.00"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageMatching("(?s).*bets_payout_(iff_settled|fits_outcome).*");
+    }
+
+    @Test
+    void checkRejectsPayoutNotFittingTheOutcome() {
+        assertThatThrownBy(() -> insertSettledRow("WON", "0.00"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("bets_payout_fits_outcome");
+        assertThatThrownBy(() -> insertSettledRow("LOST", "5.00"))
+                .isInstanceOf(DataIntegrityViolationException.class)
+                .hasMessageContaining("bets_payout_fits_outcome");
+    }
+
+    @Test
+    void wonUpdateStoresThePayoutAndWritesNoOutboxRow() {
+        Bet bet = bet(UUID.randomUUID(), UUID.randomUUID(), "2026-12-02T12:00:00Z");
+        placedBets.add(bet);
+        Bet accepted = bet.accept();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> placedBets.updateStatus(accepted));
+        jdbc.update("TRUNCATE outbox");
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(
+                status -> placedBets.updateStatus(accepted.settle(BetOutcome.WON, new BigDecimal("105"))));
+
+        Bet stored = placedBets.findById(bet.id()).orElseThrow();
+        assertThat(stored.status()).isEqualTo(BetStatus.WON);
+        assertThat(stored.payout()).contains(new BigDecimal("105.00"));
+        assertThat(jdbc.queryForObject("SELECT payout::text FROM bets", String.class)).isEqualTo("105.00");
+        assertThat(count("outbox")).isZero();
+    }
+
+    @Test
+    void lostUpdateStoresZeroPayout() {
+        Bet bet = bet(UUID.randomUUID(), UUID.randomUUID(), "2026-12-02T12:00:00Z");
+        placedBets.add(bet);
+        Bet accepted = bet.accept();
+        new TransactionTemplate(transactionManager).executeWithoutResult(status -> placedBets.updateStatus(accepted));
+
+        new TransactionTemplate(transactionManager).executeWithoutResult(
+                status -> placedBets.updateStatus(accepted.settle(BetOutcome.LOST, BigDecimal.ZERO)));
+
+        Bet stored = placedBets.findById(bet.id()).orElseThrow();
+        assertThat(stored.status()).isEqualTo(BetStatus.LOST);
+        assertThat(stored.payout()).contains(new BigDecimal("0.00"));
     }
 
     @Test

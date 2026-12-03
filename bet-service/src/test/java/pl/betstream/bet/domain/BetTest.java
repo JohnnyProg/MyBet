@@ -248,4 +248,113 @@ class BetTest {
                 .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("rejectionReason");
         assertThatThrownBy(() -> stored(BetStatus.PENDING, null)).isInstanceOf(NullPointerException.class);
     }
+
+    // --- Settlement ---
+
+    private static Bet settled(BetStatus status, String payout) {
+        return Bet.restore(BET_ID, USER_ID, MATCH_ID, MatchResult.HOME_WIN, new BigDecimal("50"),
+                new BigDecimal("2.10"), status, Optional.empty(), Optional.of(new BigDecimal(payout)), NOW);
+    }
+
+    private static Bet accepted() {
+        return stored(BetStatus.ACCEPTED, Optional.empty());
+    }
+
+    @Test
+    void acceptedBetIsWonWithItsPayout() {
+        Bet accepted = accepted();
+
+        Bet won = accepted.settle(BetOutcome.WON, new BigDecimal("105"));
+
+        assertThat(won).isNotSameAs(accepted);
+        assertThat(won.status()).isEqualTo(BetStatus.WON);
+        assertThat(won.payout()).contains(new BigDecimal("105.00"));
+        assertThat(won.rejectionReason()).isEmpty();
+        assertThat(won.id()).isEqualTo(BET_ID);
+        assertThat(won.stake()).isEqualTo(new BigDecimal("50.00"));
+        assertThat(won.createdAt()).isEqualTo(NOW);
+        assertThat(accepted.status()).isEqualTo(BetStatus.ACCEPTED);
+        assertThat(accepted.payout()).isEmpty();
+    }
+
+    @Test
+    void acceptedBetIsLostWithZeroPayout() {
+        Bet lost = accepted().settle(BetOutcome.LOST, BigDecimal.ZERO);
+
+        assertThat(lost.status()).isEqualTo(BetStatus.LOST);
+        assertThat(lost.payout()).contains(new BigDecimal("0.00"));
+    }
+
+    @Test
+    void repeatedSettlementReturnsTheSameInstance() {
+        Bet won = accepted().settle(BetOutcome.WON, new BigDecimal("105.00"));
+        Bet lost = accepted().settle(BetOutcome.LOST, BigDecimal.ZERO);
+
+        assertThat(won.settle(BetOutcome.WON, new BigDecimal("105"))).isSameAs(won);
+        assertThat(lost.settle(BetOutcome.LOST, new BigDecimal("0.00"))).isSameAs(lost);
+    }
+
+    @Test
+    void contradictingSettlementIsRefused() {
+        Bet won = settled(BetStatus.WON, "105.00");
+        Bet lost = settled(BetStatus.LOST, "0");
+
+        assertThatThrownBy(() -> won.settle(BetOutcome.LOST, BigDecimal.ZERO))
+                .isInstanceOf(BetAlreadyDecidedException.class)
+                .hasMessage("bet " + BET_ID + " is already WON and cannot become LOST");
+        assertThatThrownBy(() -> won.settle(BetOutcome.WON, new BigDecimal("106.00")))
+                .isInstanceOf(BetAlreadyDecidedException.class);
+        assertThatThrownBy(() -> lost.settle(BetOutcome.WON, BigDecimal.TEN))
+                .isInstanceOf(BetAlreadyDecidedException.class);
+    }
+
+    @Test
+    void onlyAcceptedBetsCanBeSettled() {
+        assertThatThrownBy(() -> pending().settle(BetOutcome.WON, BigDecimal.TEN))
+                .isInstanceOf(BetAlreadyDecidedException.class)
+                .hasMessage("bet " + BET_ID + " is already PENDING and cannot become WON");
+        assertThatThrownBy(() -> stored(BetStatus.REJECTED, Optional.of(RejectionReason.INSUFFICIENT_FUNDS))
+                .settle(BetOutcome.LOST, BigDecimal.ZERO))
+                .isInstanceOf(BetAlreadyDecidedException.class);
+    }
+
+    @Test
+    void payoutMustFitTheOutcome() {
+        assertThatThrownBy(() -> accepted().settle(BetOutcome.WON, BigDecimal.ZERO))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("payout must be greater than 0 for a WON bet");
+        assertThatThrownBy(() -> accepted().settle(BetOutcome.LOST, BigDecimal.TEN))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("payout must be 0 for a LOST bet");
+        assertThatThrownBy(() -> accepted().settle(BetOutcome.WON, new BigDecimal("1.005")))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("payout must have at most 2 decimal places");
+        assertThatThrownBy(() -> accepted().settle(BetOutcome.WON, null))
+                .isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void settledBetsIgnoreALateFundsReservedButRefuseARejection() {
+        Bet won = settled(BetStatus.WON, "105");
+
+        assertThat(won.accept()).isSameAs(won);
+        assertThatThrownBy(() -> won.reject(RejectionReason.INSUFFICIENT_FUNDS))
+                .isInstanceOf(BetAlreadyDecidedException.class);
+    }
+
+    @Test
+    void restoreRequiresAPayoutExactlyForSettledBets() {
+        assertThat(settled(BetStatus.WON, "105").payout()).contains(new BigDecimal("105.00"));
+        assertThatThrownBy(() -> Bet.restore(BET_ID, USER_ID, MATCH_ID, MatchResult.HOME_WIN, BigDecimal.TEN,
+                new BigDecimal("2.10"), BetStatus.WON, Optional.empty(), Optional.empty(), NOW))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("payout must be present exactly for WON and LOST bets");
+        assertThatThrownBy(() -> Bet.restore(BET_ID, USER_ID, MATCH_ID, MatchResult.HOME_WIN, BigDecimal.TEN,
+                new BigDecimal("2.10"), BetStatus.ACCEPTED, Optional.empty(), Optional.of(BigDecimal.TEN), NOW))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("payout must be present exactly for WON and LOST bets");
+        assertThatThrownBy(() -> settled(BetStatus.LOST, "5"))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessageStartingWith("payout must be 0 for a LOST bet");
+    }
 }
