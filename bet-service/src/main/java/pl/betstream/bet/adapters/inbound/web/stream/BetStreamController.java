@@ -30,7 +30,7 @@ public class BetStreamController {
     @GetMapping(path = "/bets/stream", produces = MediaType.TEXT_EVENT_STREAM_VALUE)
     @Operation(summary = "Stream bet status changes",
             description = "Server-Sent Events: one `bet-status` event (id = bet id, data = the bet as JSON) each time "
-                    + "a bet is placed or the wallet accepts or rejects it. Only changes after connecting are sent; "
+                    + "a bet is placed, the wallet accepts or rejects it, or it is settled WON or LOST (with its payout). Only changes after connecting are sent; "
                     + "`:keep-alive` comments keep idle connections open. The connection closes after "
                     + "`betstream.stream.timeout` (default 30 min); `EventSource` clients reconnect on their own.")
     @ApiResponse(responseCode = "200", description = "The event stream",

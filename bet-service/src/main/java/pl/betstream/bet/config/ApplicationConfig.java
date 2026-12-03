@@ -6,10 +6,12 @@ import org.springframework.boot.context.properties.EnableConfigurationProperties
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 import pl.betstream.bet.application.GetBetService;
+import pl.betstream.bet.application.GetLeaderboardService;
 import pl.betstream.bet.application.GetOddsService;
 import pl.betstream.bet.application.ListUserBetsService;
 import pl.betstream.bet.application.PlaceBetService;
 import pl.betstream.bet.application.RecordFundsOutcomeService;
+import pl.betstream.bet.application.RecordSettlementService;
 import pl.betstream.bet.application.port.out.AcceptedBets;
 import pl.betstream.bet.application.port.out.BetStatusNotifier;
 import pl.betstream.bet.application.port.out.Transactions;
@@ -18,6 +20,7 @@ import pl.betstream.bet.application.RecordMatchEventService;
 import pl.betstream.bet.application.UpdateOddsService;
 import pl.betstream.bet.application.port.out.IdempotencyStore;
 import pl.betstream.bet.application.port.out.MatchRepository;
+import pl.betstream.bet.application.port.out.Leaderboard;
 import pl.betstream.bet.application.port.out.OddsCache;
 import pl.betstream.bet.application.port.out.PlacedBets;
 import pl.betstream.bet.application.port.out.RateLimiter;
@@ -58,6 +61,11 @@ public class ApplicationConfig {
     }
 
     @Bean
+    GetLeaderboardService getLeaderboardService(Leaderboard leaderboard) {
+        return new GetLeaderboardService(leaderboard);
+    }
+
+    @Bean
     PlaceBetService placeBetService(RateLimiter rateLimiter, IdempotencyStore idempotency, MatchRepository matches,
             OddsCache oddsCache, PlacedBets placedBets, BetStatusNotifier notifier, Clock clock) {
         return new PlaceBetService(rateLimiter, idempotency, matches, oddsCache, placedBets, notifier, clock);
@@ -67,6 +75,12 @@ public class ApplicationConfig {
     RecordFundsOutcomeService recordFundsOutcomeService(PlacedBets placedBets, AcceptedBets acceptedBets,
             BetStatusNotifier notifier, Transactions transactions) {
         return new RecordFundsOutcomeService(placedBets, acceptedBets, notifier, transactions);
+    }
+
+    @Bean
+    RecordSettlementService recordSettlementService(PlacedBets placedBets, BetStatusNotifier notifier,
+            Leaderboard leaderboard, Transactions transactions) {
+        return new RecordSettlementService(placedBets, notifier, leaderboard, transactions);
     }
 
     @Bean

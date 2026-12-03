@@ -60,14 +60,14 @@
 
 ## 7. bet-service: leaderboard
 
-- [ ] 7.1 Add the `Leaderboard` port with `LeaderboardEntry`, `RedisLeaderboard` and `redis/leaderboard-win.lua` (integer-cent scores; Redis errors become `ServiceUnavailableException`), plus the `betstream.leaderboard.*` properties (design D8, D13). Verify that `RedisLeaderboardIT` covers a bet counted once, 105.00 + 0.10 = exactly 105.10, ordering, deterministic ties, the limit, and an empty board; and that a unit test shows the error wrapping.
-- [ ] 7.2 Add `LeaderboardController` `GET /leaderboard?limit` with validation and OpenAPI annotations. Verify that the `@WebMvcTest` `LeaderboardControllerTest` covers 200 with rank/userId/totalWinnings at scale 2, the default limit 10, 400 for 0 and 101, 503, and `[]`; and that `ApplicationContextIT` shows `/v3/api-docs` listing the endpoint with `limit`.
+- [x] 7.1 Add the `Leaderboard` port with `LeaderboardEntry`, `RedisLeaderboard` and `redis/leaderboard-win.lua` (integer-cent scores; Redis errors become `ServiceUnavailableException`), plus the `betstream.leaderboard.*` properties (design D8, D13). Verify that `RedisLeaderboardIT` covers a bet counted once, 105.00 + 0.10 = exactly 105.10, ordering, deterministic ties, the limit, and an empty board; and that a unit test shows the error wrapping.
+- [x] 7.2 Add `LeaderboardController` `GET /leaderboard?limit` with validation and OpenAPI annotations. Verify that the `@WebMvcTest` `LeaderboardControllerTest` covers 200 with rank/userId/totalWinnings at scale 2, the default limit 10, 400 for 0 and 101, 503, and `[]`; and that `ApplicationContextIT` shows `/v3/api-docs` listing the endpoint with `limit`.
 
 ## 8. bet-service: consuming `bet.settled`
 
-- [ ] 8.1 Add the `RecordSettlement` port and `RecordSettlementService` (design D8: status in a transaction, then notify on change, then `recordWin` for WON on change *and* repeat), and wire it. Verify that `RecordSettlementServiceTest` covers every scenario of `specs/bet-outcome` at the application level and the leaderboard call matrix: change, repeat, contradiction, loss.
-- [ ] 8.2 Add `BetSettledListener` and the topic `bet.settled` to the test `TestcontainersConfiguration`. Verify that `BetSettledListenerTest` maps both outcomes and that an unknown bet or a malformed payload is not retried.
-- [ ] 8.3 Add `BetSettlementIT`, where the test plays the upstream services on Kafka: a bet driven to `ACCEPTED`, then `bet.settled` `WON` → `GET /bets/{id}` returns `WON` with its payout, a `java.net.http` SSE client on `/bets/stream?userId=U` receives the `WON` event, and `GET /leaderboard` lists U. Also cover:
+- [x] 8.1 Add the `RecordSettlement` port and `RecordSettlementService` (design D8: status in a transaction, then notify on change, then `recordWin` for WON on change *and* repeat), and wire it. Verify that `RecordSettlementServiceTest` covers every scenario of `specs/bet-outcome` at the application level and the leaderboard call matrix: change, repeat, contradiction, loss.
+- [x] 8.2 Add `BetSettledListener` and the topic `bet.settled` to the test `TestcontainersConfiguration`. Verify that `BetSettledListenerTest` maps both outcomes and that an unknown bet or a malformed payload is not retried.
+- [x] 8.3 Add `BetSettlementIT`, where the test plays the upstream services on Kafka: a bet driven to `ACCEPTED`, then `bet.settled` `WON` → `GET /bets/{id}` returns `WON` with its payout, a `java.net.http` SSE client on `/bets/stream?userId=U` receives the `WON` event, and `GET /leaderboard` lists U. Also cover:
   - `LOST` → the leaderboard is unchanged;
   - a duplicate → no SSE event and the score is unchanged;
   - `bet.settled` for a `REJECTED` bet ignored;
@@ -77,7 +77,7 @@
 
 ## 9. Full-system check and documentation
 
-- [ ] 9.1 Update `README.md`:
+- [x] 9.1 Update `README.md`:
   - running settlement-service;
   - following a bet from `ACCEPTED` to `WON`/`LOST` via `GET /bets/{id}` and `curl -N /bets/stream`;
   - `GET /leaderboard`;
@@ -85,13 +85,13 @@
   - "Design decisions" entries for truncating payouts, the per-match lock against the reorder race, the stake taken from the wallet's own ledger, the meaning of a `PAYOUT` entry, the cents-based idempotent leaderboard, and the still-deferred `processed_events`.
 
   Verify that every new command runs as written.
-- [ ] 9.2 Run odds-feed, bet-service, wallet-service and settlement-service against the Compose stack:
+- [x] 9.2 Run odds-feed, bet-service, wallet-service and settlement-service against the Compose stack:
   1. Deposit 100 for U and place two bets of 30 on different selections of one match → both `ACCEPTED`, wallet 40/60.
   2. Wait for odds-feed to finish the match, or publish a `FINISHED` event by hand.
   3. Check that one bet is `WON` with payout `30 × odds` truncated, and the other is `LOST`.
   4. Check that the wallet shows `available = 40 + payout` and `reserved = 0`, with a `PAYOUT` and a `SETTLEMENT_LOSS` row in `transactions`.
   5. Check that `GET /leaderboard` lists U with that payout and that `curl -N /bets/stream` showed both transitions.
-- [ ] 9.3 Verify the whole build: `./scripts/verify.sh` exits 0, with the unit and integration tests of all modules passing.
+- [x] 9.3 Verify the whole build: `./scripts/verify.sh` exits 0, with the unit and integration tests of all modules passing.
 
 ## Workflow follow-up
 

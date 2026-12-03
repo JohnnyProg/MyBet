@@ -3,11 +3,12 @@
 Event-driven sports betting system: Java 21, Spring Boot 3, Kafka, PostgreSQL, Redis.
 The full blueprint and the build roadmap are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-**Status:** stage 4. `odds-feed` simulates matches and live odds and publishes them to Kafka;
+**Status:** stage 5. `odds-feed` simulates matches and live odds and publishes them to Kafka;
 `bet-service` keeps a match catalog and the latest odds, takes bets and streams their status live;
 `wallet-service` holds user balances and reserves each bet's stake. The two settle every bet through
-a choreography saga on Kafka (`bet.placed` → `wallet.funds-*` → `bet.accepted`).
-`settlement-service` is still a skeleton.
+a choreography saga on Kafka (`bet.placed` → `wallet.funds-*` → `bet.accepted`). When a match
+finishes, `settlement-service` decides every accepted bet (`bet.settled`): wallet-service pays out
+winnings, bet-service marks the bet `WON` or `LOST` and keeps a Redis leaderboard of the top winners.
 
 ## Prerequisites
 
@@ -67,8 +68,7 @@ finds it through `/var/run/docker.sock`.
 
 ## Run a service locally
 
-`odds-feed`, `bet-service` and `wallet-service` connect to the local stack with its default
-settings, so start it first. `settlement-service` needs nothing.
+All four services connect to the local stack with its default settings, so start it first.
 
 ```bash
 docker compose up -d --wait
@@ -131,15 +131,17 @@ type), and publishes again once Kafka is back.
 
 | Topic | Payload (`common-events`) | Key | Producer | Consumer group |
 |---|---|---|---|---|
-| `match.events` | `MatchEvent`: `CREATED` / `STARTED` / `FINISHED`, teams, kickoff, result | `matchId` | odds-feed | `bet-service` |
+| `match.events` | `MatchEvent`: `CREATED` / `STARTED` / `FINISHED`, teams, kickoff, result | `matchId` | odds-feed | `bet-service`, `settlement-service` |
 | `odds.updated` | `OddsUpdatedEvent`: market `1X2`, prices of `1` / `X` / `2`, version | `matchId` | odds-feed | `bet-service` |
 | `bet.placed` | `BetPlacedEvent`: bet, user, match, selection, stake, odds | `betId` | bet-service (outbox relay) | `wallet-service` |
 | `wallet.funds-reserved` | `WalletFundsReservedEvent`: bet, user, amount reserved | `betId` | wallet-service (outbox relay) | `bet-service` |
 | `wallet.funds-rejected` | `WalletFundsRejectedEvent`: bet, user, amount, `reason` (`INSUFFICIENT_FUNDS` / `WALLET_NOT_FOUND`) | `betId` | wallet-service (outbox relay) | `bet-service` |
-| `bet.accepted` | `BetAcceptedEvent`: bet, user, match, selection, stake, odds | `matchId` | bet-service (outbox relay) | – (settlement-service from Stage 5) |
+| `bet.accepted` | `BetAcceptedEvent`: bet, user, match, selection, stake, odds | `matchId` | bet-service (outbox relay) | `settlement-service` |
+| `bet.settled` | `BetSettledEvent`: bet, user, match, `outcome` (`WON` / `LOST`), payout | `betId` | settlement-service (outbox relay) | `wallet-service`, `bet-service` |
 
 odds-feed creates `match.events` and `odds.updated`, bet-service creates `bet.placed` and
-`bet.accepted`, and wallet-service creates the two `wallet.funds-*` topics (3 partitions each), on
+`bet.accepted`, wallet-service creates the two `wallet.funds-*` topics, and settlement-service
+creates `bet.settled` (3 partitions each), on
 startup if they are missing; a consumer started before the producer waits for its topics; the broker never creates topics automatically. Payloads are plain JSON without type headers. Watch them in Kafka UI
 at <http://localhost:8080> (*Topics* → topic → *Messages*). bet-service reads both topics from the
 earliest offset on its first start. An unreadable event is logged with topic, partition and offset
@@ -151,6 +153,7 @@ and skipped.
 |---|---|---|
 | `GET /matches` | PostgreSQL (`bet_db.matches`) | `200`: all matches by kickoff, then id; `[]` if none |
 | `GET /matches/{id}/odds` | Redis only, never the database | `200`: latest odds; `404` if none; `400` if `{id}` is not a UUID; `503` if Redis is down |
+| `GET /leaderboard?limit={n}` | Redis only, never the database | `200`: top `n` winners (default 10); `400` if `limit` is not 1–100; `503` if Redis is down; see [Leaderboard](#leaderboard) |
 
 ```bash
 curl -s localhost:8082/matches
@@ -416,6 +419,97 @@ docker compose exec redis redis-cli --scan --pattern 'idem:wallet:*'
 | `betstream.outbox.batch-size` | `100` | records published per run |
 | `betstream.outbox.send-timeout` | `5s` | how long one send waits for Kafka's acknowledgement |
 
+## Settlement, payouts and the leaderboard
+
+When a match finishes, every accepted bet on it is decided: the bet on the result is `WON` with
+payout `stake × odds`, cut to the cent (30.00 × 1.85 = 55.50), and every other bet is `LOST` with
+payout 0. Run all four services against the stack, each in its own terminal:
+
+```bash
+docker compose up -d --wait
+./mvnw -pl odds-feed -am spring-boot:run          # port 8081
+./mvnw -pl bet-service -am spring-boot:run        # port 8082
+./mvnw -pl wallet-service -am spring-boot:run     # port 8083
+./mvnw -pl settlement-service -am spring-boot:run # port 8084
+```
+
+For a quicker demo, start odds-feed with short matches (see [the simulator](#odds-feed-the-simulator)),
+e.g. `--betstream.simulation.pre-match-delay=5s --betstream.simulation.match-duration=90s`.
+
+### Following a bet to WON or LOST
+
+Deposit 100, then place two bets of 30 on different selections of one `STARTED` match as in
+[Placing bets](#placing-bets). Both become `ACCEPTED` and the wallet shows `available` 40.00 and
+`reserved` 60.00. Keep the stream open in another terminal; once odds-feed finishes the match,
+it shows both bets settled:
+
+```bash
+curl -N 'localhost:8082/bets/stream?userId=4ef69c7e-62bc-4815-9015-92d6a8b80f99'
+# … PENDING and ACCEPTED events of both bets, then:
+# event:bet-status
+# id:9de08fa1-f856-3227-becf-dec8f58073e7
+# data:{"id":"9de08fa1-…","selection":"1","stake":30.00,"odds":1.85,"status":"WON","payout":55.50,…}
+#
+# event:bet-status
+# id:c003d809-9896-3876-97b8-8519e78cb9ad
+# data:{"id":"c003d809-…","selection":"2","stake":30.00,"odds":4.06,"status":"LOST","payout":0.00,…}
+curl -s localhost:8082/bets/9de08fa1-f856-3227-becf-dec8f58073e7
+# {"id":"9de08fa1-…","selection":"1","stake":30.00,"odds":1.85,"status":"WON","payout":55.50,…}
+curl -s localhost:8083/wallets/4ef69c7e-62bc-4815-9015-92d6a8b80f99
+# {"userId":"4ef69c7e-62bc-4815-9015-92d6a8b80f99","available":95.50,"reserved":0.00}
+```
+
+A won bet's stake leaves `reserved` and its payout (which includes the stake) is added to
+`available`; a lost bet's stake leaves `reserved` and is gone. `payout` appears only on `WON` and
+`LOST` bets. A repeated `bet.settled` changes nothing and sends no stream event.
+
+### Leaderboard
+
+`GET /leaderboard?limit={n}` (bet-service) lists the `n` users with the highest total winnings,
+highest first; `limit` defaults to 10 and must be between 1 and 100. It reads Redis only.
+
+```bash
+curl -s 'localhost:8082/leaderboard?limit=5'
+# [{"rank":1,"userId":"4ef69c7e-62bc-4815-9015-92d6a8b80f99","totalWinnings":55.50}]
+curl -si 'localhost:8082/leaderboard?limit=0'
+# HTTP/1.1 400
+# {"title":"Invalid request","status":400,…,"errors":[{"field":"limit","message":"must be greater than or equal to 1"}]}
+```
+
+`503` means Redis is down. Lost bets do not count.
+
+### Settlement behind the scenes
+
+settlement-service consumes `bet.accepted` into its own copy of each accepted bet and
+`match.events` (`FINISHED` only, group `settlement-service`). For each finished match it stores the
+result and, in one `settlement_db` transaction per match, a row in `settlements` and a `bet.settled`
+record in its outbox for every bet; its relay publishes them keyed by `betId`. A bet accepted after
+its match finished is settled as soon as it arrives. wallet-service and bet-service each consume
+`bet.settled` in their own group.
+
+```bash
+docker compose exec postgres psql -U settlement -d settlement_db -c 'SELECT match_id, result, finished_at FROM matches ORDER BY finished_at DESC NULLS LAST LIMIT 3'
+docker compose exec postgres psql -U settlement -d settlement_db -c 'SELECT bet_id, selection, stake, odds FROM accepted_bets ORDER BY accepted_at DESC LIMIT 5'
+docker compose exec postgres psql -U settlement -d settlement_db -c 'SELECT bet_id, outcome, payout, settled_at FROM settlements ORDER BY settled_at DESC LIMIT 5'
+docker compose exec postgres psql -U settlement -d settlement_db -c 'SELECT topic, message_key, status FROM outbox ORDER BY created_at DESC LIMIT 5'
+docker compose exec postgres psql -U wallet -d wallet_db -c "SELECT type, amount, bet_id FROM transactions WHERE type IN ('PAYOUT','SETTLEMENT_LOSS') ORDER BY created_at DESC LIMIT 5"
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+  --topic bet.settled --from-beginning --property print.key=true --timeout-ms 5000   # key = betId
+docker compose exec redis redis-cli ZREVRANGE leaderboard 0 4 WITHSCORES   # scores in cents: 5550 = 55.50
+docker compose exec redis redis-cli SCARD leaderboard:counted             # won bets counted so far
+```
+
+`settlements` is append-only (a trigger refuses `UPDATE` and `DELETE`), and the wallet ledger
+allows one `PAYOUT` or `SETTLEMENT_LOSS` row per bet. In Kafka UI (<http://localhost:8080>) the new
+topic is `bet.settled`.
+
+### Settlement and leaderboard settings
+
+| Service | Property | Default | Meaning |
+|---|---|---|---|
+| bet-service | `betstream.leaderboard.key` | `leaderboard` | Redis sorted set of total winnings in cents; counted bet ids in `<key>:counted` |
+| settlement-service | `betstream.outbox.*` | as wallet-service | outbox relay, see [wallet-service settings](#wallet-service-settings) |
+
 ## Design decisions
 
 - **Redis unavailable → bets are refused (`503`).** Placing a bet needs Redis three times: the rate
@@ -442,12 +536,35 @@ docker compose exec redis redis-cli --scan --pattern 'idem:wallet:*'
   leaves `PENDING` only once: a repeated outcome changes nothing and a contradicting one is logged
   and ignored.
 - **Append-only ledger.** Every balance change is a row in `wallet_db.transactions` (`DEPOSIT`,
-  `RESERVE`) written in the same transaction as the balance itself, which carries a `version` for
+  `RESERVE`, `PAYOUT`, `SETTLEMENT_LOSS`) written in the same transaction as the balance itself, which carries a `version` for
   optimistic locking. Rows are never updated or deleted (a trigger enforces it), so the balance can
   always be explained, and the unique index on `RESERVE` per bet makes a redelivered `bet.placed`
   reserve nothing twice.
-- **`processed_events` deferred to Stage 6, with a known gap.** Consumers are idempotent through their
-  own state (the ledger index, a bet leaving `PENDING` once), not yet through a table of processed
+- **Payouts are cut to the cent, never rounded up.** `payout = stake × odds` truncated to 2 decimals
+  (`RoundingMode.DOWN`): the house never pays a fraction of a cent it did not owe. With stakes and odds
+  at 2 decimals the exact product has at most 4, so at most 0.0099 is dropped.
+- **A per-match lock against the reorder race.** `bet.accepted` (keyed by match) and `FINISHED`
+  (on `match.events`) arrive on different topics, so a bet can be accepted while its match is being
+  settled. Both paths first lock the match's row in `settlement_db.matches`
+  (`INSERT … ON CONFLICT DO NOTHING`, then `SELECT … FOR UPDATE`): a bet that arrives after the
+  result is settled at once, and one that arrives before it is found by the settlement. No bet is
+  missed or settled twice.
+- **The stake comes from the wallet's own ledger.** `bet.settled` carries the payout but not the
+  stake. wallet-service releases the amount of the bet's own `RESERVE` row, so the released stake
+  always matches what was reserved, and a bet without a reservation is logged and skipped.
+- **One `PAYOUT` row per won bet.** A `PAYOUT` row records the payout added to `available`; the same
+  change releases the stake from `reserved`, which the bet's `RESERVE` row already explains. A
+  lost bet gets a `SETTLEMENT_LOSS` row with the stake. A unique index allows one of the two per bet.
+- **The leaderboard counts cents, each bet once.** Scores are integer cents (a Redis score is a
+  double, and summing 105.10 as doubles drifts). A Lua script adds a bet's payout only if its id is
+  new in `leaderboard:counted`, atomically, so redelivery never double-counts. bet-service calls it
+  after the bet's status is committed, both on a change and on a repeat: if Redis failed the first
+  time, the retried event still counts the win. During a long Redis outage the retries run out and
+  the win is not counted; the leaderboard is derived data, and Stage 6's dead-letter topic will allow
+  a replay.
+- **`processed_events` still deferred to Stage 6, with a known gap.** Consumers are idempotent
+  through their own state (the ledger indexes, a bet leaving `PENDING` once and being settled once,
+  the settlement primary key, the leaderboard's counted set), not yet through a table of processed
   event ids. Gap: if `bet.placed` of a bet that was rejected for insufficient funds is redelivered
   (a crash or rebalance between processing and the offset commit) after the user has deposited, the
   wallet reserves the stake of a bet that bet-service already `REJECTED`, and that money stays

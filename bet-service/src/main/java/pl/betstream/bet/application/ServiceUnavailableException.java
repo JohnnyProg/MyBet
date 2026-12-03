@@ -1,8 +1,9 @@
 package pl.betstream.bet.application;
 
 /**
- * A dependency needed to place bets safely (Redis: rate limit, idempotency, odds) cannot be
- * reached, so the request is refused rather than processed without those guarantees.
+ * A dependency cannot be reached: Redis for placing bets safely (rate limit, idempotency, odds),
+ * so the request is refused rather than processed without those guarantees, or Redis for the
+ * leaderboard.
  */
 public class ServiceUnavailableException extends RuntimeException {
 

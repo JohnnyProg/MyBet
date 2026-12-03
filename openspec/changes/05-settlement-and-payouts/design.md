@@ -193,7 +193,7 @@ lockMatch(matchId):  INSERT INTO matches (match_id) VALUES (?) ON CONFLICT DO NO
 
 ### D8. bet-service: `RecordSettlementService` and the leaderboard
 
-- **`RecordSettlementService.settled(betId, userId, outcome, payout)`** follows the `RecordFundsOutcomeService` template:
+- **`RecordSettlementService.settled(betId, outcome, payout)`** follows the `RecordFundsOutcomeService` template. The leaderboard is credited to the user stored with the bet, so the event's `userId` is not needed:
   1. In one transaction: load the bet (`UnknownBetException` if missing, not retried), call `settle`, then `updateStatus` on an actual change.
   2. After the commit, on a change, notify through `Notifications.send(notifier, bet)`.
   3. Then, for a `WON` bet, whether it changed or was a repeat, call `leaderboard.recordWin(betId, userId, payout)`. A contradiction logs and does nothing.
@@ -282,7 +282,7 @@ Following the user's decision, each service has its own integration test against
 ### D13. Configuration additions
 
 - **settlement-service:** see D10.
-- **bet-service:** new keys `betstream.leaderboard.key` (default `leaderboard`) and `betstream.leaderboard.max-limit` (100), under `BetsProperties` or a new `LeaderboardProperties`.
+- **bet-service:** new key `betstream.leaderboard.key` (default `leaderboard`; counted bet ids in `<key>:counted`) in a new `LeaderboardProperties`. The limit range 1–100 is part of the API contract, so it is fixed in the controller rather than configurable.
 - **wallet-service:** no new settings.
 
 ## Risks / Trade-offs

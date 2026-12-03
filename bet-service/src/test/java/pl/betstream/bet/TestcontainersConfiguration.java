@@ -80,5 +80,10 @@ public class TestcontainersConfiguration {
         NewTopic walletFundsRejectedTopic() {
             return TopicBuilder.name(Topics.WALLET_FUNDS_REJECTED).partitions(3).replicas(1).build();
         }
+
+        @Bean
+        NewTopic betSettledTopic() {
+            return TopicBuilder.name(Topics.BET_SETTLED).partitions(3).replicas(1).build();
+        }
     }
 }

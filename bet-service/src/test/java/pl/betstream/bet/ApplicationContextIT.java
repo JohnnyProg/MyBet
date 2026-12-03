@@ -76,6 +76,18 @@ class ApplicationContextIT {
     }
 
     @Test
+    void apiDocsDescribeTheLeaderboard() throws Exception {
+        mockMvc.perform(get("/v3/api-docs"))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.paths['/leaderboard'].get.parameters[0].name").value("limit"))
+                .andExpect(jsonPath("$.paths['/leaderboard'].get.parameters[0].schema.minimum").value(1))
+                .andExpect(jsonPath("$.paths['/leaderboard'].get.parameters[0].schema.maximum").value(100))
+                .andExpect(jsonPath("$.paths['/leaderboard'].get.responses['200']").exists())
+                .andExpect(jsonPath("$.paths['/leaderboard'].get.responses['400']").exists())
+                .andExpect(jsonPath("$.paths['/leaderboard'].get.responses['503']").exists());
+    }
+
+    @Test
     void apiDocsDescribeTheBetEndpoints() throws Exception {
         mockMvc.perform(get("/v3/api-docs"))
                 .andExpect(status().isOk())

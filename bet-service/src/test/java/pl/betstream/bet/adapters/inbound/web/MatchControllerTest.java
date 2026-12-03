@@ -26,6 +26,7 @@ import pl.betstream.bet.application.ServiceUnavailableException;
 import pl.betstream.bet.application.port.out.AcceptedBets;
 import pl.betstream.bet.application.port.out.BetStatusNotifier;
 import pl.betstream.bet.application.port.out.IdempotencyStore;
+import pl.betstream.bet.application.port.out.Leaderboard;
 import pl.betstream.bet.application.port.out.MatchRepository;
 import pl.betstream.bet.application.port.out.OddsCache;
 import pl.betstream.bet.application.port.out.PlacedBets;
@@ -67,6 +68,9 @@ class MatchControllerTest {
 
     @MockitoBean
     private BetStatusNotifier betStatusNotifier;
+
+    @MockitoBean
+    private Leaderboard leaderboard;
 
     @MockitoBean
     private Transactions transactions;
