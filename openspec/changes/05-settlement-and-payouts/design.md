@@ -143,6 +143,7 @@ lockMatch(matchId):  INSERT INTO matches (match_id) VALUES (?) ON CONFLICT DO NO
   1. Lock the match.
   2. Insert the projection row if it is missing; a duplicate is a no-op.
   3. If the match has a result and the bet has no settlement, settle it as above.
+- **Why `FOR UPDATE` and not just the insert:** `INSERT … ON CONFLICT DO NOTHING` only waits while another transaction's insert of the same key is uncommitted. Once the row exists (any earlier event of the match), only the row lock serializes the two flows. The race test pre-creates the row, and it fails when `FOR UPDATE` is removed.
 - **Idempotency:** the `settlements` PK plus the "no settlement yet" filter make a redelivered event a no-op. A crash between commit and offset commit therefore re-runs to nothing new.
 - **Alternatives rejected:**
   - Postgres advisory locks: invisible in the schema and harder to test.

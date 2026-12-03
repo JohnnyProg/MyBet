@@ -1,0 +1,12 @@
+package pl.betstream.settlement.config;
+
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Configuration;
+import org.springframework.scheduling.annotation.EnableScheduling;
+
+/** Runs {@code @Scheduled} jobs: the outbox relay. */
+@Configuration
+@EnableScheduling
+@EnableConfigurationProperties(OutboxProperties.class)
+public class SchedulingConfig {
+}

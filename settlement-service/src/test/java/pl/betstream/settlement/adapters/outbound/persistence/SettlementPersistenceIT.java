@@ -3,13 +3,21 @@ package pl.betstream.settlement.adapters.outbound.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import static org.mockito.ArgumentMatchers.argThat;
+import static org.mockito.Mockito.doThrow;
+import static org.mockito.Mockito.reset;
+
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,14 +25,24 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
+import org.springframework.dao.QueryTimeoutException;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.transaction.IllegalTransactionStateException;
+import pl.betstream.events.BetOutcome;
+import pl.betstream.events.BetSettledEvent;
+import pl.betstream.events.EventJson;
 import pl.betstream.settlement.TestcontainersConfiguration;
+import pl.betstream.settlement.adapters.outbound.outbox.OutboxSettlementAnnouncements;
+import pl.betstream.settlement.application.RecordAcceptedBetService;
+import pl.betstream.settlement.application.SettleMatchService;
 import pl.betstream.settlement.domain.AcceptedBet;
 import pl.betstream.settlement.domain.Outcome;
 import pl.betstream.settlement.domain.Settlement;
@@ -37,7 +55,7 @@ import pl.betstream.settlement.domain.Settlement;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({TestcontainersConfiguration.Postgres.class, JpaMatches.class, JpaAcceptedBets.class, JpaSettlements.class,
-        SpringTransactions.class})
+        SpringTransactions.class, OutboxSettlementAnnouncements.class, SettlementPersistenceIT.Services.class})
 class SettlementPersistenceIT {
 
     @Autowired
@@ -45,6 +63,37 @@ class SettlementPersistenceIT {
 
     private static final Instant ACCEPTED = Instant.parse("2026-12-03T12:00:00Z");
     private static final Instant NOW = Instant.parse("2026-12-03T14:00:00Z");
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class Services {
+        @Bean
+        Clock clock() {
+            return Clock.fixed(NOW, ZoneOffset.UTC);
+        }
+
+        @Bean
+        SettleMatchService settleMatchService(JpaMatches matches, JpaSettlements settlements,
+                OutboxSettlementAnnouncements announcements, SpringTransactions transactions, Clock clock) {
+            return new SettleMatchService(matches, settlements, announcements, transactions, clock);
+        }
+
+        @Bean
+        RecordAcceptedBetService recordAcceptedBetService(JpaMatches matches, JpaAcceptedBets acceptedBets,
+                JpaSettlements settlements, OutboxSettlementAnnouncements announcements,
+                SpringTransactions transactions, Clock clock) {
+            return new RecordAcceptedBetService(matches, acceptedBets, settlements, announcements, transactions,
+                    clock);
+        }
+    }
+
+    @MockitoSpyBean
+    private SpringDataOutboxRepository outbox;
+
+    @Autowired
+    private SettleMatchService settleMatch;
+
+    @Autowired
+    private RecordAcceptedBetService recordAcceptedBet;
 
     @Autowired
     private JpaMatches matches;
@@ -277,6 +326,8 @@ class SettlementPersistenceIT {
     void lockBlocksASecondTransactionOnTheSameMatchUntilTheFirstEnds() throws Exception {
         UUID matchId = UUID.randomUUID();
         UUID otherMatchId = UUID.randomUUID();
+        // The row exists and is committed, as after a match's first event: only the row lock serializes.
+        transactions.inTransaction(() -> matches.lock(matchId));
         CountDownLatch locked = new CountDownLatch(1);
         CountDownLatch release = new CountDownLatch(1);
 
@@ -309,6 +360,110 @@ class SettlementPersistenceIT {
             }
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // --- Settlement and outbox (task 4.2) ---
+
+    @Test
+    void settlementWritesOnePendingOutboxRowKeyedByBetId() {
+        UUID matchId = UUID.randomUUID();
+        AcceptedBet bet = bet(matchId, "1", ACCEPTED);
+        recordAcceptedBet.accepted(bet);
+
+        settleMatch.finished(matchId, "1");
+
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM outbox");
+        assertThat(row).containsEntry("aggregate_id", bet.betId())
+                .containsEntry("topic", "bet.settled")
+                .containsEntry("message_key", bet.betId().toString())
+                .containsEntry("status", "PENDING");
+        BetSettledEvent event = EventJson.read((String) row.get("payload"), BetSettledEvent.class);
+        assertThat(event.eventId()).isEqualTo(row.get("id"));
+        assertThat(event.betId()).isEqualTo(bet.betId());
+        assertThat(event.userId()).isEqualTo(bet.userId());
+        assertThat(event.matchId()).isEqualTo(matchId);
+        assertThat(event.outcome()).isEqualTo(BetOutcome.WON);
+        assertThat(event.payout()).isEqualTo(new BigDecimal("105.00"));
+        assertThat(event.occurredAt()).isEqualTo(NOW);
+        assertThat(jdbc.queryForObject("SELECT result FROM matches WHERE match_id = ?", String.class, matchId))
+                .isEqualTo("1");
+    }
+
+    @Test
+    void outboxFailureRollsBackAllSettlementsOfTheMatch() {
+        UUID matchId = UUID.randomUUID();
+        AcceptedBet first = bet(matchId, "1", ACCEPTED);
+        AcceptedBet second = bet(matchId, "2", ACCEPTED.plusSeconds(1));
+        recordAcceptedBet.accepted(first);
+        recordAcceptedBet.accepted(second);
+        // The first announcement is stored, the second fails: nothing of the match may remain.
+        doThrow(new QueryTimeoutException("outbox unavailable")).when(outbox)
+                .save(argThat(row -> row != null && second.betId().equals(row.aggregateId())));
+
+        assertThatThrownBy(() -> settleMatch.finished(matchId, "1")).isInstanceOf(QueryTimeoutException.class);
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM settlements", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox", Integer.class)).isZero();
+        assertThat(jdbc.queryForObject("SELECT result FROM matches WHERE match_id = ?", String.class, matchId))
+                .isNull();
+
+        // Processed again later.
+        reset(outbox);
+        assertThat(settleMatch.finished(matchId, "1").settled()).isEqualTo(2);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox", Integer.class)).isEqualTo(2);
+    }
+
+    @Test
+    void lateBetIsSettledWithItsAnnouncement() {
+        UUID matchId = UUID.randomUUID();
+        settleMatch.finished(matchId, "2");
+
+        recordAcceptedBet.accepted(bet(matchId, "1", ACCEPTED));
+
+        assertThat(jdbc.queryForObject("SELECT outcome FROM settlements", String.class)).isEqualTo("LOST");
+        assertThat(EventJson.read(jdbc.queryForObject("SELECT payload FROM outbox", String.class),
+                BetSettledEvent.class).payout()).isEqualTo(new BigDecimal("0.00"));
+    }
+
+    // --- Reordering race (task 4.3, spec "Concurrent finish and acceptance") ---
+
+    @Test
+    void concurrentFinishAndAcceptanceSettleEachBetExactlyOnce() throws Exception {
+        int rounds = 50;
+        for (int round = 0; round < rounds; round++) {
+            UUID matchId = UUID.randomUUID();
+            // An earlier bet already created the match's row (committed), as in production.
+            recordAcceptedBet.accepted(bet(matchId, "X", ACCEPTED.minusSeconds(60)));
+            AcceptedBet bet = bet(matchId, round % 2 == 0 ? "1" : "2", ACCEPTED);
+            CyclicBarrier start = new CyclicBarrier(2);
+
+            CompletableFuture<?> finish = CompletableFuture.runAsync(() -> {
+                awaitBarrier(start);
+                settleMatch.finished(matchId, "1");
+            });
+            CompletableFuture<?> accept = CompletableFuture.runAsync(() -> {
+                awaitBarrier(start);
+                recordAcceptedBet.accepted(bet);
+            });
+            CompletableFuture.allOf(finish, accept).get(30, TimeUnit.SECONDS);
+
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM settlements WHERE bet_id = ?", Integer.class,
+                    bet.betId())).as("settlements of bet in round %d", round).isEqualTo(1);
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox WHERE aggregate_id = ?", Integer.class,
+                    bet.betId())).as("announcements of bet in round %d", round).isEqualTo(1);
+        }
+        // Each round: the earlier bet (lost, result 1) and the raced bet.
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM settlements", Integer.class)).isEqualTo(2 * rounds);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM settlements WHERE outcome = 'WON'", Integer.class))
+                .isEqualTo(rounds / 2);
+    }
+
+    private static void awaitBarrier(CyclicBarrier barrier) {
+        try {
+            barrier.await(10, TimeUnit.SECONDS);
+        } catch (Exception e) {
             throw new IllegalStateException(e);
         }
     }

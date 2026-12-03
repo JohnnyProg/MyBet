@@ -1,0 +1,176 @@
+package pl.betstream.settlement.adapters.outbound.outbox;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.mockito.ArgumentMatchers.anyInt;
+import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.Mockito.inOrder;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.times;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Clock;
+import java.time.Duration;
+import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.InOrder;
+import org.springframework.kafka.core.KafkaTemplate;
+import org.springframework.kafka.support.SendResult;
+import org.springframework.transaction.support.TransactionTemplate;
+import org.springframework.transaction.support.AbstractPlatformTransactionManager;
+import org.springframework.transaction.support.DefaultTransactionStatus;
+import org.springframework.transaction.TransactionDefinition;
+import pl.betstream.settlement.adapters.outbound.persistence.OutboxEntity;
+import pl.betstream.settlement.adapters.outbound.persistence.OutboxStatus;
+import pl.betstream.settlement.adapters.outbound.persistence.SpringDataOutboxRepository;
+import pl.betstream.settlement.config.OutboxProperties;
+
+/** Relay logic with a mocked KafkaTemplate; the repository returns pending records like the SQL query. */
+class OutboxRelayTest {
+
+    private static final Instant NOW = Instant.parse("2026-12-02T12:00:05Z");
+
+    private final List<OutboxEntity> table = new ArrayList<>();
+    private final SpringDataOutboxRepository repository = mock(SpringDataOutboxRepository.class);
+    @SuppressWarnings("unchecked")
+    private final KafkaTemplate<String, String> kafka = mock(KafkaTemplate.class);
+    private final OutboxRelay relay = new OutboxRelay(repository, kafka, new TransactionTemplate(new NoOpTransactions()),
+            Clock.fixed(NOW, ZoneOffset.UTC), new OutboxProperties(true, null, 100, Duration.ofMillis(200)));
+
+    private OutboxEntity a;
+    private OutboxEntity b;
+    private OutboxEntity c;
+
+    @BeforeEach
+    void threePendingRecords() {
+        a = record("a", "2026-12-02T12:00:01Z");
+        b = record("b", "2026-12-02T12:00:02Z");
+        c = record("c", "2026-12-02T12:00:03Z");
+        when(repository.lockPending(anyInt())).thenAnswer(invocation -> table.stream()
+                .filter(r -> r.status() == OutboxStatus.PENDING)
+                .limit(invocation.<Integer>getArgument(0))
+                .toList());
+    }
+
+    private OutboxEntity record(String key, String createdAt) {
+        OutboxEntity entity = OutboxEntity.pending(UUID.randomUUID(), UUID.randomUUID(), "bet.settled", key,
+                "{\"payload\":\"" + key + "\"}", Instant.parse(createdAt));
+        table.add(entity);
+        return entity;
+    }
+
+    private static CompletableFuture<SendResult<String, String>> ok() {
+        return CompletableFuture.completedFuture(null);
+    }
+
+    private static CompletableFuture<SendResult<String, String>> failed() {
+        return CompletableFuture.failedFuture(new org.apache.kafka.common.errors.TimeoutException("broker down"));
+    }
+
+    @Test
+    void sendsInOrderWithKeyAndPayloadAndMarksSent() {
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(ok());
+
+        relay.relay();
+
+        InOrder order = inOrder(kafka);
+        order.verify(kafka).send("bet.settled", "a", "{\"payload\":\"a\"}");
+        order.verify(kafka).send("bet.settled", "b", "{\"payload\":\"b\"}");
+        order.verify(kafka).send("bet.settled", "c", "{\"payload\":\"c\"}");
+        assertThat(table).allSatisfy(r -> {
+            assertThat(r.status()).isEqualTo(OutboxStatus.SENT);
+            assertThat(r.sentAt()).isEqualTo(NOW);
+        });
+    }
+
+    @Test
+    void failureStopsTheRunAndLeavesLaterRecordsPending() {
+        when(kafka.send("bet.settled", "a", "{\"payload\":\"a\"}")).thenReturn(ok());
+        when(kafka.send("bet.settled", "b", "{\"payload\":\"b\"}")).thenReturn(failed());
+
+        relay.relay();
+
+        verify(kafka, never()).send("bet.settled", "c", "{\"payload\":\"c\"}");
+        assertThat(a.status()).isEqualTo(OutboxStatus.SENT);
+        assertThat(b.status()).isEqualTo(OutboxStatus.PENDING);
+        assertThat(b.sentAt()).isNull();
+        assertThat(c.status()).isEqualTo(OutboxStatus.PENDING);
+    }
+
+    @Test
+    void nextRunAfterRecoverySendsTheRestInOrder() {
+        when(kafka.send("bet.settled", "a", "{\"payload\":\"a\"}")).thenReturn(ok());
+        when(kafka.send("bet.settled", "b", "{\"payload\":\"b\"}")).thenReturn(failed(), ok());
+        when(kafka.send("bet.settled", "c", "{\"payload\":\"c\"}")).thenReturn(ok());
+        relay.relay();
+
+        relay.relay();
+
+        InOrder order = inOrder(kafka);
+        order.verify(kafka).send("bet.settled", "a", "{\"payload\":\"a\"}");
+        order.verify(kafka, times(2)).send("bet.settled", "b", "{\"payload\":\"b\"}");
+        order.verify(kafka).send("bet.settled", "c", "{\"payload\":\"c\"}");
+        verify(kafka, times(1)).send("bet.settled", "a", "{\"payload\":\"a\"}");
+        assertThat(table).allSatisfy(r -> assertThat(r.status()).isEqualTo(OutboxStatus.SENT));
+    }
+
+    @Test
+    void unconfirmedSendTimesOutAndStaysPending() {
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(new CompletableFuture<>());
+
+        relay.relay();
+
+        verify(kafka, times(1)).send(anyString(), anyString(), anyString());
+        assertThat(table).allSatisfy(r -> assertThat(r.status()).isEqualTo(OutboxStatus.PENDING));
+    }
+
+    @Test
+    void synchronousSendFailureStaysPending() {
+        when(kafka.send(anyString(), anyString(), anyString()))
+                .thenThrow(new org.apache.kafka.common.KafkaException("metadata not available"));
+
+        relay.relay();
+
+        assertThat(table).allSatisfy(r -> assertThat(r.status()).isEqualTo(OutboxStatus.PENDING));
+    }
+
+    @Test
+    void batchSizeLimitsTheRun() {
+        when(kafka.send(anyString(), anyString(), anyString())).thenReturn(ok());
+        OutboxRelay small = new OutboxRelay(repository, kafka, new TransactionTemplate(new NoOpTransactions()),
+                Clock.fixed(NOW, ZoneOffset.UTC), new OutboxProperties(true, null, 2, null));
+
+        small.relay();
+
+        verify(repository).lockPending(2);
+        assertThat(c.status()).isEqualTo(OutboxStatus.PENDING);
+    }
+
+    /** A transaction manager that does nothing, so TransactionTemplate just runs the callback. */
+    private static final class NoOpTransactions extends AbstractPlatformTransactionManager {
+
+        @Override
+        protected Object doGetTransaction() {
+            return new Object();
+        }
+
+        @Override
+        protected void doBegin(Object transaction, TransactionDefinition definition) {
+        }
+
+        @Override
+        protected void doCommit(DefaultTransactionStatus status) {
+        }
+
+        @Override
+        protected void doRollback(DefaultTransactionStatus status) {
+        }
+    }
+}
