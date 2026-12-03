@@ -11,7 +11,8 @@ import pl.betstream.events.Topics;
  * and {@code bet.accepted} on startup if missing and leaves existing ones unchanged. The wallet
  * topics it consumes are created by wallet-service; until they exist the listeners wait (Spring's
  * {@code missing-topics-fatal=false}), so start-up order does not matter. Three partitions, like odds-feed's
- * topics; one replica because the local broker is a single node.
+ * topics; one replica because the local broker is a single node. It also creates the dead-letter
+ * topics ({@code <topic>.DLT}) of every topic it consumes; another service declaring the same one is harmless.
  */
 @Configuration
 public class KafkaTopicsConfig {
@@ -27,5 +28,35 @@ public class KafkaTopicsConfig {
     @Bean
     NewTopic betAcceptedTopic() {
         return TopicBuilder.name(Topics.BET_ACCEPTED).partitions(PARTITIONS).replicas(REPLICAS).build();
+    }
+
+    @Bean
+    NewTopic matchEventsDeadLetterTopic() {
+        return deadLetter(Topics.MATCH_EVENTS);
+    }
+
+    @Bean
+    NewTopic oddsUpdatedDeadLetterTopic() {
+        return deadLetter(Topics.ODDS_UPDATED);
+    }
+
+    @Bean
+    NewTopic fundsReservedDeadLetterTopic() {
+        return deadLetter(Topics.WALLET_FUNDS_RESERVED);
+    }
+
+    @Bean
+    NewTopic fundsRejectedDeadLetterTopic() {
+        return deadLetter(Topics.WALLET_FUNDS_REJECTED);
+    }
+
+    @Bean
+    NewTopic betSettledDeadLetterTopic() {
+        return deadLetter(Topics.BET_SETTLED);
+    }
+
+    private static NewTopic deadLetter(String topic) {
+        return TopicBuilder.name(KafkaConsumerConfig.deadLetterTopic(topic)).partitions(PARTITIONS).replicas(REPLICAS)
+                .build();
     }
 }

@@ -11,8 +11,9 @@ import pl.betstream.settlement.domain.AcceptedBet;
 
 /**
  * Consumes {@code bet.accepted} (group {@code settlement-service}) into the projection of accepted
- * bets. Safe against redelivery without {@code processed_events} (Stage 6): a stored bet is never
- * stored again, and a settled bet is never settled again.
+ * bets. Safe against redelivery: an event already in {@code processed_events} changes nothing, a
+ * stored bet is never stored again, and a settled bet is never settled again. Failures are retried
+ * with backoff, then dead-lettered to {@code bet.accepted.DLT}.
  */
 @Component
 public class BetAcceptedListener {
@@ -23,10 +24,11 @@ public class BetAcceptedListener {
         this.recordAcceptedBet = recordAcceptedBet;
     }
 
-    /** @throws EventSerializationException if the payload is not a valid {@link BetAcceptedEvent} (not retried) */
+    /** @throws EventSerializationException if the payload is not a valid {@link BetAcceptedEvent} (dead-lettered at once) */
     @KafkaListener(topics = Topics.BET_ACCEPTED)
     public void onMessage(String payload) {
-        recordAcceptedBet.accepted(toAcceptedBet(EventJson.read(payload, BetAcceptedEvent.class)));
+        BetAcceptedEvent event = EventJson.read(payload, BetAcceptedEvent.class);
+        recordAcceptedBet.accepted(event.eventId(), toAcceptedBet(event));
     }
 
     /** The bet as the projection keeps it; accepted at the time bet-service accepted it. */

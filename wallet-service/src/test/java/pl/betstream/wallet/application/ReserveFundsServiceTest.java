@@ -28,12 +28,13 @@ class ReserveFundsServiceTest {
     private final InMemoryLedger ledger = new InMemoryLedger();
     private final InMemoryTransactions transactions = new InMemoryTransactions();
     private final InMemoryFundsOutcomes outcomes = new InMemoryFundsOutcomes(transactions);
-    private final ReserveFundsService service = new ReserveFundsService(wallets, ledger, outcomes, transactions,
-            Clock.fixed(NOW, ZoneOffset.UTC));
+    private final InMemoryProcessedEvents processedEvents = new InMemoryProcessedEvents();
+    private final ReserveFundsService service = new ReserveFundsService(wallets, ledger, outcomes, processedEvents,
+            transactions, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
     void registerFakes() {
-        transactions.register(wallets, ledger, outcomes);
+        transactions.register(wallets, ledger, outcomes, processedEvents);
     }
 
     private void givenWallet(String available) {
@@ -48,7 +49,7 @@ class ReserveFundsServiceTest {
     void enoughFundsReserveTheStakeWithLedgerEntryAndOutcomeInOneTransaction() {
         givenWallet("100");
 
-        assertThat(service.reserve(BET, USER, new BigDecimal("30"))).isEqualTo(ReserveFunds.Outcome.RESERVED);
+        assertThat(service.reserve(UUID.randomUUID(), BET, USER, new BigDecimal("30"))).isEqualTo(ReserveFunds.Outcome.RESERVED);
 
         assertThat(wallet().available()).isEqualTo(new BigDecimal("70.00"));
         assertThat(wallet().reserved()).isEqualTo(new BigDecimal("30.00"));
@@ -68,7 +69,7 @@ class ReserveFundsServiceTest {
     void exactlyEnoughFundsLeaveZeroAvailable() {
         givenWallet("30");
 
-        assertThat(service.reserve(BET, USER, new BigDecimal("30"))).isEqualTo(ReserveFunds.Outcome.RESERVED);
+        assertThat(service.reserve(UUID.randomUUID(), BET, USER, new BigDecimal("30"))).isEqualTo(ReserveFunds.Outcome.RESERVED);
         assertThat(wallet().available()).isEqualTo(new BigDecimal("0.00"));
     }
 
@@ -76,7 +77,7 @@ class ReserveFundsServiceTest {
     void insufficientFundsAreRejectedWithoutChangingWalletOrLedger() {
         givenWallet("20");
 
-        assertThat(service.reserve(BET, USER, new BigDecimal("30")))
+        assertThat(service.reserve(UUID.randomUUID(), BET, USER, new BigDecimal("30")))
                 .isEqualTo(ReserveFunds.Outcome.REJECTED_INSUFFICIENT_FUNDS);
 
         assertThat(wallet().available()).isEqualTo(new BigDecimal("20.00"));
@@ -88,7 +89,7 @@ class ReserveFundsServiceTest {
 
     @Test
     void userWithoutWalletIsRejectedAndGetsNoWallet() {
-        assertThat(service.reserve(BET, USER, new BigDecimal("30")))
+        assertThat(service.reserve(UUID.randomUUID(), BET, USER, new BigDecimal("30")))
                 .isEqualTo(ReserveFunds.Outcome.REJECTED_WALLET_NOT_FOUND);
 
         assertThat(wallets.find(USER)).isEmpty();
@@ -100,9 +101,9 @@ class ReserveFundsServiceTest {
     @Test
     void duplicateDeliveryChangesNothingAndRecordsNoOutcome() {
         givenWallet("100");
-        service.reserve(BET, USER, new BigDecimal("30"));
+        service.reserve(UUID.randomUUID(), BET, USER, new BigDecimal("30"));
 
-        assertThat(service.reserve(BET, USER, new BigDecimal("30")))
+        assertThat(service.reserve(UUID.randomUUID(), BET, USER, new BigDecimal("30")))
                 .isEqualTo(ReserveFunds.Outcome.ALREADY_RESERVED);
 
         assertThat(wallet().reserved()).isEqualTo(new BigDecimal("30.00"));
@@ -111,11 +112,49 @@ class ReserveFundsServiceTest {
     }
 
     @Test
+    void sameEventTwiceIsADuplicateAndChangesNothing() {
+        givenWallet("100");
+        UUID event = UUID.randomUUID();
+        service.reserve(event, BET, USER, new BigDecimal("30"));
+
+        assertThat(service.reserve(event, BET, USER, new BigDecimal("30")))
+                .isEqualTo(ReserveFunds.Outcome.DUPLICATE_EVENT);
+
+        assertThat(wallet().available()).isEqualTo(new BigDecimal("70.00"));
+        assertThat(ledger.entries()).hasSize(1);
+        assertThat(outcomes.outcomes()).hasSize(1);
+        assertThat(processedEvents.size()).isEqualTo(1);
+    }
+
+    @Test
+    void rejectionIsRecordedAsProcessedToo() {
+        UUID event = UUID.randomUUID();
+        service.reserve(event, BET, USER, new BigDecimal("30"));
+
+        assertThat(processedEvents.contains(event)).isTrue();
+        assertThat(service.reserve(event, BET, USER, new BigDecimal("30")))
+                .isEqualTo(ReserveFunds.Outcome.DUPLICATE_EVENT);
+        assertThat(outcomes.outcomes()).hasSize(1);
+    }
+
+    @Test
+    void failedProcessingDoesNotRecordTheEventSoItCanBeRetried() {
+        givenWallet("100");
+        UUID event = UUID.randomUUID();
+        outcomes.failure = new IllegalStateException("outbox down");
+        assertThatThrownBy(() -> service.reserve(event, BET, USER, new BigDecimal("30")));
+        assertThat(processedEvents.contains(event)).isFalse();
+
+        outcomes.failure = null;
+        assertThat(service.reserve(event, BET, USER, new BigDecimal("30"))).isEqualTo(ReserveFunds.Outcome.RESERVED);
+    }
+
+    @Test
     void failingOutcomeRollsBackWalletAndLedger() {
         givenWallet("100");
         outcomes.failure = new IllegalStateException("outbox down");
 
-        assertThatThrownBy(() -> service.reserve(BET, USER, new BigDecimal("30"))).hasMessage("outbox down");
+        assertThatThrownBy(() -> service.reserve(UUID.randomUUID(), BET, USER, new BigDecimal("30"))).hasMessage("outbox down");
 
         assertThat(wallet().available()).isEqualTo(new BigDecimal("100.00"));
         assertThat(ledger.hasReservation(BET)).isFalse();
@@ -127,12 +166,12 @@ class ReserveFundsServiceTest {
         givenWallet("100");
         wallets.saveFailure = new ConcurrentWalletUpdateException(USER, null);
 
-        assertThatThrownBy(() -> service.reserve(BET, USER, new BigDecimal("30")))
+        assertThatThrownBy(() -> service.reserve(UUID.randomUUID(), BET, USER, new BigDecimal("30")))
                 .isInstanceOf(ConcurrentWalletUpdateException.class);
         assertThat(ledger.entries()).isEmpty();
         assertThat(outcomes.outcomes()).isEmpty();
 
-        assertThat(service.reserve(BET, USER, new BigDecimal("30"))).isEqualTo(ReserveFunds.Outcome.RESERVED);
+        assertThat(service.reserve(UUID.randomUUID(), BET, USER, new BigDecimal("30"))).isEqualTo(ReserveFunds.Outcome.RESERVED);
     }
 
     @Test
@@ -140,8 +179,8 @@ class ReserveFundsServiceTest {
         givenWallet("100");
         UUID otherBet = UUID.randomUUID();
 
-        service.reserve(BET, USER, new BigDecimal("60"));
-        assertThat(service.reserve(otherBet, USER, new BigDecimal("60")))
+        service.reserve(UUID.randomUUID(), BET, USER, new BigDecimal("60"));
+        assertThat(service.reserve(UUID.randomUUID(), otherBet, USER, new BigDecimal("60")))
                 .isEqualTo(ReserveFunds.Outcome.REJECTED_INSUFFICIENT_FUNDS);
 
         assertThat(wallet().available()).isEqualTo(new BigDecimal("40.00"));

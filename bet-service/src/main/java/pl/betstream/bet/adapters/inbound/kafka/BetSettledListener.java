@@ -12,10 +12,11 @@ import pl.betstream.events.EventSerializationException;
 import pl.betstream.events.Topics;
 
 /**
- * Consumes settlement-service's {@code bet.settled} and settles bets. Safe against redelivery
- * without {@code processed_events} (Stage 6): a bet is settled once, and the leaderboard counts
- * each bet once. A leaderboard failure ({@link ServiceUnavailableException}) is retried by
- * {@code KafkaConsumerConfig}; the retry finds the bet settled and only counts the win.
+ * Consumes settlement-service's {@code bet.settled} and settles bets. Safe against redelivery: an
+ * event already in {@code processed_events} changes no bet, a bet is settled once, and the
+ * leaderboard counts each bet once. A leaderboard failure ({@link ServiceUnavailableException}) is
+ * retried by {@code KafkaConsumerConfig}; the retry finds the event processed and only counts the
+ * win. Events for unknown bets go to {@code bet.settled.DLT} at once.
  */
 @Component
 public class BetSettledListener {
@@ -27,13 +28,13 @@ public class BetSettledListener {
     }
 
     /**
-     * @throws EventSerializationException if the payload is not a valid {@link BetSettledEvent} (not retried)
-     * @throws UnknownBetException         if the bet is unknown (not retried)
+     * @throws EventSerializationException if the payload is not a valid {@link BetSettledEvent} (dead-lettered at once)
+     * @throws UnknownBetException         if the bet is unknown (dead-lettered at once)
      */
     @KafkaListener(topics = Topics.BET_SETTLED)
     public void onMessage(String payload) {
         BetSettledEvent event = EventJson.read(payload, BetSettledEvent.class);
-        recordSettlement.settled(event.betId(), outcome(event.outcome()), event.payout());
+        recordSettlement.settled(event.eventId(), event.betId(), outcome(event.outcome()), event.payout());
     }
 
     /** The contract's outcome as bet-service's own type. */

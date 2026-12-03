@@ -39,6 +39,14 @@ management:
         include: health
 
 betstream:
+  kafka:
+    consumer:
+      # A failing record is retried with exponential backoff, then published to <topic>.DLT.
+      retry:
+        max-retries: 3
+        initial-interval: 500ms
+        multiplier: 2.0
+        max-interval: 5s
   outbox:
     # Publish pending outbox records to Kafka (switch off to inspect them in the table).
     enabled: true

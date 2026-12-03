@@ -1,0 +1,10 @@
+# Test-only overrides, loaded on top of src/main/resources/application.yml (classpath:/config/ wins).
+betstream:
+  kafka:
+    consumer:
+      # Fast retries, so dead-lettering tests finish quickly.
+      retry:
+        max-retries: 2
+        initial-interval: 100ms
+        multiplier: 2.0
+        max-interval: 200ms

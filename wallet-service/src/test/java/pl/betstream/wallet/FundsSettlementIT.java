@@ -190,7 +190,7 @@ class FundsSettlementIT {
     }
 
     @Test
-    void unknownBetIsSkippedAndLaterEventsAreProcessed() throws Exception {
+    void unknownBetIsDeadLetteredAndLaterEventsAreProcessed() throws Exception {
         UUID user = walletWith("100");
         UUID bet = reserved(user, "30");
         UUID unknown = UUID.randomUUID();
@@ -203,6 +203,9 @@ class FundsSettlementIT {
         awaitWallet(user, "133.00", "0.00");
         assertThat(jdbc.queryForObject("SELECT count(*) FROM transactions WHERE bet_id = ?", Integer.class, unknown))
                 .isZero();
+        assertThat(DeadLetters.header(DeadLetters.awaitKeyed(kafkaContainer.getBootstrapServers(),
+                "bet.settled.DLT", unknown.toString(), TIMEOUT), "kafka_dlt-exception-cause-fqcn"))
+                .isEqualTo("pl.betstream.wallet.application.NoReservationException");
     }
 
     @Test

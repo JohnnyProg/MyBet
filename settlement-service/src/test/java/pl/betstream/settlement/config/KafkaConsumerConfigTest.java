@@ -1,0 +1,115 @@
+package pl.betstream.settlement.config;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.concurrent.CompletableFuture;
+import org.apache.kafka.clients.consumer.Consumer;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.mockito.ArgumentCaptor;
+import org.springframework.kafka.core.KafkaOperations;
+import org.springframework.kafka.listener.CommonErrorHandler;
+import org.springframework.kafka.listener.ListenerExecutionFailedException;
+import org.springframework.kafka.listener.MessageListenerContainer;
+import org.springframework.kafka.support.SendResult;
+import pl.betstream.events.EventSerializationException;
+
+/** Classification of failures by the consumers' error handler: retry, or dead-letter topic (Stage 6 D5). */
+class KafkaConsumerConfigTest {
+
+    private static final ConsumerRecord<String, String> RECORD =
+            new ConsumerRecord<>("bet.accepted", 1, 7L, "bet-key", "payload");
+
+    @SuppressWarnings("unchecked")
+    private final KafkaOperations<Object, Object> kafka = mock(KafkaOperations.class);
+    @SuppressWarnings("unchecked")
+    private final Consumer<String, String> consumer = mock(Consumer.class);
+    private final MessageListenerContainer container = mock(MessageListenerContainer.class);
+    private final CommonErrorHandler handler = new KafkaConsumerConfig().kafkaErrorHandler(kafka,
+            new ConsumerRetryProperties(2, Duration.ofMillis(1), 2.0, Duration.ofMillis(2)));
+
+    @BeforeEach
+    @SuppressWarnings("unchecked")
+    void kafkaAcceptsSends() {
+        when(kafka.send(any(ProducerRecord.class)))
+                .thenReturn(CompletableFuture.completedFuture(mock(SendResult.class)));
+    }
+
+    private void fail(Exception cause) {
+        handler.handleRemaining(new ListenerExecutionFailedException("listener failed", cause),
+                List.of(RECORD), consumer, container);
+    }
+
+    @SuppressWarnings("unchecked")
+    private ProducerRecord<Object, Object> deadLettered() {
+        ArgumentCaptor<ProducerRecord<Object, Object>> sent = ArgumentCaptor.forClass(ProducerRecord.class);
+        verify(kafka).send(sent.capture());
+        return sent.getValue();
+    }
+
+    @Test
+    void unreadablePayloadIsDeadLetteredAtOnceWithKeyPayloadAndHeaders() {
+        fail(new EventSerializationException("cannot read BetAcceptedEvent", null));
+
+        ProducerRecord<Object, Object> record = deadLettered();
+        assertThat(record.topic()).isEqualTo("bet.accepted.DLT");
+        assertThat(record.partition()).isNull();
+        assertThat(record.key()).isEqualTo("bet-key");
+        assertThat(record.value()).isEqualTo("payload");
+        assertThat(record.headers().lastHeader("kafka_dlt-original-topic").value()).asString().isEqualTo("bet.accepted");
+        assertThat(record.headers().lastHeader("kafka_dlt-exception-fqcn")).isNotNull();
+        verify(consumer, never()).seek(any(TopicPartition.class), any(Long.class));
+    }
+
+    @Test
+    void contractViolationIsDeadLetteredAtOnce() {
+        fail(new IllegalArgumentException("stake must be greater than 0"));
+
+        assertThat(deadLettered().topic()).isEqualTo("bet.accepted.DLT");
+    }
+
+    @Test
+    void transientFailureIsRetriedFirst() {
+        // The handler seeks back to the record and rethrows to signal "in retry, not yet recovered".
+        assertThatThrownBy(() -> fail(new IllegalStateException("database down")))
+                .hasMessageContaining("in retry");
+
+        verify(consumer).seek(new TopicPartition("bet.accepted", 1), 7L);
+        verify(kafka, never()).send(any(ProducerRecord.class));
+    }
+
+    @Test
+    void transientFailureIsDeadLetteredAfterTheConfiguredRetries() {
+        IllegalStateException failure = new IllegalStateException("database down");
+        for (int attempt = 1; attempt <= 2; attempt++) {
+            assertThatThrownBy(() -> fail(failure)).hasMessageContaining("in retry");
+        }
+        verify(kafka, never()).send(any(ProducerRecord.class));
+
+        fail(failure);
+
+        assertThat(deadLettered().topic()).isEqualTo("bet.accepted.DLT");
+    }
+
+    @Test
+    void deadLetterTopicName() {
+        assertThat(KafkaConsumerConfig.deadLetterTopic("bet.settled")).isEqualTo("bet.settled.DLT");
+    }
+
+    @Test
+    void invalidRetrySettingsAreRefused() {
+        assertThatThrownBy(() -> new ConsumerRetryProperties(-1, null, null, null))
+                .isInstanceOf(IllegalArgumentException.class);
+    }
+}

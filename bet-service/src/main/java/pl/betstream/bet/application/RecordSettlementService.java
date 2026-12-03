@@ -10,6 +10,7 @@ import pl.betstream.bet.application.port.in.RecordSettlement;
 import pl.betstream.bet.application.port.out.BetStatusNotifier;
 import pl.betstream.bet.application.port.out.Leaderboard;
 import pl.betstream.bet.application.port.out.PlacedBets;
+import pl.betstream.bet.application.port.out.ProcessedEvents;
 import pl.betstream.bet.application.port.out.Transactions;
 import pl.betstream.bet.domain.Bet;
 import pl.betstream.bet.domain.BetAlreadyDecidedException;
@@ -19,9 +20,11 @@ import pl.betstream.bet.domain.BetStatus;
 /**
  * Applies settlements (Stage 5 design D8):
  * <ol>
- *   <li>In one transaction: load the bet, settle it, and store it on an actual change.</li>
+ *   <li>In one transaction: record the event in {@code processed_events} (Stage 6), load the bet,
+ *       settle it, and store it on an actual change. An already processed event changes nothing.</li>
  *   <li>After the commit, on a change, notify live clients.</li>
- *   <li>Then, for a won bet, whether it changed now or was a repeat, count the payout on the
+ *   <li>Then, for a won bet, whether it changed now or was a repeat (also an already processed
+ *       event), count the payout on the
  *       leaderboard. The leaderboard counts each bet once, so calling it on repeats is safe and
  *       heals a previous delivery whose leaderboard update failed after the commit.</li>
  * </ol>
@@ -38,20 +41,28 @@ public class RecordSettlementService implements RecordSettlement {
     private final PlacedBets bets;
     private final BetStatusNotifier notifier;
     private final Leaderboard leaderboard;
+    private final ProcessedEvents processedEvents;
     private final Transactions transactions;
 
     public RecordSettlementService(PlacedBets bets, BetStatusNotifier notifier, Leaderboard leaderboard,
-            Transactions transactions) {
+            ProcessedEvents processedEvents, Transactions transactions) {
         this.bets = Objects.requireNonNull(bets, "bets must not be null");
         this.notifier = Objects.requireNonNull(notifier, "notifier must not be null");
         this.leaderboard = Objects.requireNonNull(leaderboard, "leaderboard must not be null");
+        this.processedEvents = Objects.requireNonNull(processedEvents, "processedEvents must not be null");
         this.transactions = Objects.requireNonNull(transactions, "transactions must not be null");
     }
 
     @Override
-    public void settled(UUID betId, BetOutcome outcome, BigDecimal payout) {
+    public void settled(UUID eventId, UUID betId, BetOutcome outcome, BigDecimal payout) {
+        Objects.requireNonNull(eventId, "eventId must not be null");
         Objects.requireNonNull(betId, "betId must not be null");
         Optional<Applied> applied = transactions.inTransaction(() -> {
+            if (!processedEvents.markProcessed(eventId)) {
+                log.info("Ignoring settlement event {} for bet {}: already processed", eventId, betId);
+                // Still let a win reach the leaderboard: its update after the first commit may have failed.
+                return bets.findById(betId).map(bet -> new Applied(bet, false));
+            }
             Bet bet = bets.findById(betId).orElseThrow(() -> new UnknownBetException(betId));
             Bet next;
             try {

@@ -74,6 +74,12 @@
             <artifactId>spring-kafka</artifactId>
         </dependency>
 
+        <!-- Bounded retries of optimistic-lock conflicts on wallets (programmatic RetryTemplate, no AOP). -->
+        <dependency>
+            <groupId>org.springframework.retry</groupId>
+            <artifactId>spring-retry</artifactId>
+        </dependency>
+
         <dependency>
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-test</artifactId>

@@ -11,8 +11,10 @@ import pl.betstream.events.Selections;
 import pl.betstream.events.Topics;
 
 /**
- * Consumes {@code odds.updated} into the odds cache. Idempotent by construction (version
- * compare-and-set), so redelivered and reordered events never overwrite newer odds.
+ * Consumes {@code odds.updated} into the odds cache. Redelivered events are recognised by their
+ * {@code eventId} ({@code processed_events}); the version compare-and-set keeps reordered events from
+ * overwriting newer odds. A Redis failure is retried with backoff, then dead-lettered to
+ * {@code odds.updated.DLT}.
  */
 @Component
 public class OddsUpdatedListener {
@@ -23,10 +25,11 @@ public class OddsUpdatedListener {
         this.updateOdds = updateOdds;
     }
 
-    /** @throws EventSerializationException if the payload is not a valid {@link OddsUpdatedEvent} (not retried) */
+    /** @throws EventSerializationException if the payload is not a valid {@link OddsUpdatedEvent} (dead-lettered at once) */
     @KafkaListener(topics = Topics.ODDS_UPDATED)
     public void onMessage(String payload) {
-        updateOdds.update(toOdds(EventJson.read(payload, OddsUpdatedEvent.class)));
+        OddsUpdatedEvent event = EventJson.read(payload, OddsUpdatedEvent.class);
+        updateOdds.update(event.eventId(), toOdds(event));
     }
 
     static Odds toOdds(OddsUpdatedEvent event) {

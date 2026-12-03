@@ -155,8 +155,9 @@ odds-feed creates `match.events` and `odds.updated`, bet-service creates `bet.pl
 creates `bet.settled` (3 partitions each), on
 startup if they are missing; a consumer started before the producer waits for its topics; the broker never creates topics automatically. Payloads are plain JSON without type headers. Watch them in Kafka UI
 at <http://localhost:8080> (*Topics* → topic → *Messages*). bet-service reads both topics from the
-earliest offset on its first start. An unreadable event is logged with topic, partition and offset
-and skipped.
+earliest offset on its first start. A failing event is retried with exponential backoff and then
+published to `<topic>.DLT` (an unreadable one at once), so it never blocks its partition; see
+[docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md).
 
 ### bet-service API
 
@@ -306,6 +307,9 @@ docker compose exec redis redis-cli --scan --pattern 'rl:*'   # rl:bets:{userId}
 | `betstream.stream.timeout` | `30m` | how long one `GET /bets/stream` connection stays open |
 | `betstream.stream.heartbeat` | `15s` | interval of `:keep-alive` comments on the stream |
 | `betstream.stream.queue-size` | `1000` | status events waiting to be sent; on overflow new ones are dropped and logged |
+| `betstream.kafka.consumer.retry.max-retries` | `3` | retries of a failing event before it goes to `<topic>.DLT` |
+| `betstream.kafka.consumer.retry.initial-interval` / `multiplier` / `max-interval` | `500ms` / `2.0` / `5s` | exponential backoff between those retries |
+| `spring.data.redis.timeout` | `2s` | Redis command timeout; after it requests fail closed with `503` |
 
 ```bash
 java -jar bet-service/target/bet-service-0.1.0-SNAPSHOT.jar --betstream.bets.rate-limit.per-second=20
@@ -425,6 +429,10 @@ docker compose exec redis redis-cli --scan --pattern 'idem:wallet:*'
 |---|---|---|
 | `betstream.wallet.idempotency.ttl` | `24h` | how long a deposit is replayed for its key |
 | `betstream.wallet.idempotency.in-progress-ttl` | `30s` | how long a running deposit holds its key |
+| `betstream.wallet.conflict-retry.max-attempts` | `5` | attempts of a reservation, settlement or deposit that loses an optimistic-lock conflict |
+| `betstream.wallet.conflict-retry.initial-interval` / `multiplier` / `max-interval` | `20ms` / `2.0` / `500ms` | jittered exponential backoff between those attempts |
+| `betstream.kafka.consumer.retry.max-retries` | `3` | retries of a failing event before it goes to `<topic>.DLT` |
+| `betstream.kafka.consumer.retry.initial-interval` / `multiplier` / `max-interval` | `500ms` / `2.0` / `5s` | exponential backoff between those retries |
 | `betstream.outbox.enabled` | `true` | run the outbox relay |
 | `betstream.outbox.poll-interval` | `500ms` | pause between relay runs |
 | `betstream.outbox.batch-size` | `100` | records published per run |
@@ -593,7 +601,9 @@ npm run build      # type check + production build into frontend/dist
   limit, the idempotency key and the current odds. Without it bet-service could guarantee neither
   "no duplicate bet" nor "the price the user saw", and odds are not stored anywhere else, so it
   refuses bets instead of accepting them unchecked. `GET /matches/{id}/odds` answers `503` too; reading
-  bets and the match list (PostgreSQL) keeps working.
+  bets and the match list (PostgreSQL) keeps working. Both answer within the 2 s Redis timeout with
+  `Retry-After: 1`. Why no fallback to the last odds in PostgreSQL:
+  [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md#1-redis-unavailable-fail-closed-503-no-database-fallback).
 - **Transactional outbox for `bet.placed`.** The bet and its event are written in one PostgreSQL
   transaction, and a relay publishes the event afterwards. A bet is therefore never stored without
   its event (or the other way round), even if Kafka is down or the service crashes between the two
@@ -628,7 +638,7 @@ npm run build      # type check + production build into frontend/dist
   missed or settled twice.
 - **The stake comes from the wallet's own ledger.** `bet.settled` carries the payout but not the
   stake. wallet-service releases the amount of the bet's own `RESERVE` row, so the released stake
-  always matches what was reserved, and a bet without a reservation is logged and skipped.
+  always matches what was reserved, and a bet without a reservation goes to `bet.settled.DLT`.
 - **One `PAYOUT` row per won bet.** A `PAYOUT` row records the payout added to `available`; the same
   change releases the stake from `reserved`, which the bet's `RESERVE` row already explains. A
   lost bet gets a `SETTLEMENT_LOSS` row with the stake. A unique index allows one of the two per bet.
@@ -637,16 +647,14 @@ npm run build      # type check + production build into frontend/dist
   new in `leaderboard:counted`, atomically, so redelivery never double-counts. bet-service calls it
   after the bet's status is committed, both on a change and on a repeat: if Redis failed the first
   time, the retried event still counts the win. During a long Redis outage the retries run out and
-  the win is not counted; the leaderboard is derived data, and Stage 6's dead-letter topic will allow
-  a replay.
-- **`processed_events` still deferred to Stage 6, with a known gap.** Consumers are idempotent
-  through their own state (the ledger indexes, a bet leaving `PENDING` once and being settled once,
-  the settlement primary key, the leaderboard's counted set), not yet through a table of processed
-  event ids. Gap: if `bet.placed` of a bet that was rejected for insufficient funds is redelivered
-  (a crash or rebalance between processing and the offset commit) after the user has deposited, the
-  wallet reserves the stake of a bet that bet-service already `REJECTED`, and that money stays
-  reserved. bet-service logs the contradicting outcome with the bet id, so it can be traced. Stage 6
-  adds `processed_events` and closes the gap.
+  the win is not counted; the leaderboard is derived data, and the event waits on `bet.settled.DLT`
+  for a replay.
+- **Fault tolerance (Stage 6).** Every consumer records each event's `eventId` in its database's
+  `processed_events` in the same transaction as the change it causes, so a redelivered event changes
+  nothing. Failing events are retried with exponential backoff and then sent to `<topic>.DLT`. Wallet
+  conflicts are retried with jittered backoff. A Testcontainers suite covers duplicates, parallel
+  bets, a Kafka outage, poison pills and a Redis outage. Details:
+  [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md).
 
 ## Local infrastructure
 

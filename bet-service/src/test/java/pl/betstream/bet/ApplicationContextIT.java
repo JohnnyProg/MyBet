@@ -57,6 +57,14 @@ class ApplicationContextIT {
     }
 
     @Test
+    void deadLetterTopicsOfConsumedTopicsAreCreated() {
+        String[] names = {"match.events.DLT", "odds.updated.DLT", "wallet.funds-reserved.DLT",
+                "wallet.funds-rejected.DLT", "bet.settled.DLT"};
+
+        assertThat(kafkaAdmin.describeTopics(names)).containsOnlyKeys(names);
+    }
+
+    @Test
     void contextStartsAndReportsHealthUp() throws Exception {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())

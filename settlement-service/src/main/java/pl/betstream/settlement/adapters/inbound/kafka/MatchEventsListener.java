@@ -11,8 +11,10 @@ import pl.betstream.settlement.application.port.in.SettleMatch;
 
 /**
  * Consumes {@code match.events} (group {@code settlement-service}) and settles the bets of each
- * finished match. {@code CREATED} and {@code STARTED} events are ignored. Safe against redelivery:
- * a repeated {@code FINISHED} event settles nothing again.
+ * finished match. {@code CREATED} and {@code STARTED} events are ignored and write nothing. Safe
+ * against redelivery: a {@code FINISHED} event already in {@code processed_events} changes nothing,
+ * and a repeated result settles nothing again. Failures are retried with backoff, then dead-lettered
+ * to {@code match.events.DLT}.
  */
 @Component
 public class MatchEventsListener {
@@ -23,12 +25,12 @@ public class MatchEventsListener {
         this.settleMatch = settleMatch;
     }
 
-    /** @throws EventSerializationException if the payload is not a valid {@link MatchEvent} (not retried) */
+    /** @throws EventSerializationException if the payload is not a valid {@link MatchEvent} (dead-lettered at once) */
     @KafkaListener(topics = Topics.MATCH_EVENTS)
     public void onMessage(String payload) {
         MatchEvent event = EventJson.read(payload, MatchEvent.class);
         if (event.type() == MatchEventType.FINISHED) {
-            settleMatch.finished(event.matchId(), event.result());
+            settleMatch.finished(event.eventId(), event.matchId(), event.result());
         }
     }
 }

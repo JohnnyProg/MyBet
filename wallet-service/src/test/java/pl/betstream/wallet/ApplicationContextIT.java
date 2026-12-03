@@ -65,6 +65,13 @@ class ApplicationContextIT {
     }
 
     @Test
+    void deadLetterTopicsOfConsumedTopicsAreCreated() {
+        Map<String, TopicDescription> topics = kafkaAdmin.describeTopics("bet.placed.DLT", "bet.settled.DLT");
+
+        assertThat(topics).containsOnlyKeys("bet.placed.DLT", "bet.settled.DLT");
+    }
+
+    @Test
     void producerWaitsForAllReplicasAndIsIdempotent() {
         assertThat(producerFactory.getConfigurationProperties())
                 .containsEntry("acks", "all")
@@ -167,6 +174,35 @@ class ApplicationContextIT {
                 Integer.class, user)).isEqualTo(deposits);
         assertThat(jdbc.queryForObject("SELECT sum(amount) FROM transactions WHERE wallet_id = ?",
                 BigDecimal.class, user)).isEqualByComparingTo("100");
+    }
+
+    /** Stage 6: conflicts are retried by wallet-service itself, so concurrent deposits all succeed at once. */
+    @Test
+    void concurrentDepositsAreRetriedServerSide() throws Exception {
+        UUID user = UUID.randomUUID();
+        depositRetryingConflicts(user, UUID.randomUUID().toString(), "1");
+        int deposits = 5;
+        CountDownLatch start = new CountDownLatch(1);
+        ExecutorService pool = Executors.newFixedThreadPool(deposits);
+        List<Future<Integer>> attempts = new ArrayList<>();
+        try {
+            for (int i = 0; i < deposits; i++) {
+                String key = UUID.randomUUID().toString();
+                attempts.add(pool.submit(() -> {
+                    start.await();
+                    return depositRetryingConflicts(user, key, "10");
+                }));
+            }
+            start.countDown();
+            for (Future<Integer> future : attempts) {
+                assertThat(future.get()).as("409 answers").isZero();
+            }
+        } finally {
+            pool.shutdownNow();
+        }
+
+        assertThat(http.getForEntity("/wallets/" + user, String.class).getBody()).isEqualTo("""
+                {"userId":"%s","available":51.00,"reserved":0.00}""".formatted(user));
     }
 
     /** Deposits with the key until it is credited; returns how many 409s it took. */

@@ -286,16 +286,22 @@ class FundsReservationIT {
     // --- Unprocessable events do not block the partition ---
 
     @Test
-    void malformedPayloadIsSkippedAndTheNextEventProcessed() throws Exception {
+    void malformedPayloadIsDeadLetteredAndTheNextEventProcessed() throws Exception {
         UUID user = walletWith("100");
         BetPlacedEvent bet = bet(user, "30");
         int partition = 0;
+        String key = "garbage-" + UUID.randomUUID();
 
-        publish(partition, "garbage", "not-json");
+        publish(partition, key, "not-json");
         publish(partition, bet.betId().toString(), EventJson.write(bet));
 
         assertThat(keyed(outcomesUntil(bet.betId()), bet.betId()).getFirst().topic())
                 .isEqualTo(Topics.WALLET_FUNDS_RESERVED);
         expectWallet(user, "70.00", "30.00");
+        ConsumerRecord<String, String> dead = DeadLetters.awaitKeyed(kafkaContainer.getBootstrapServers(),
+                "bet.placed.DLT", key, TIMEOUT);
+        assertThat(dead.value()).isEqualTo("not-json");
+        assertThat(DeadLetters.header(dead, "kafka_dlt-original-topic")).isEqualTo(Topics.BET_PLACED);
+        assertThat(DeadLetters.header(dead, "kafka_dlt-original-consumer-group")).isEqualTo("wallet-service");
     }
 }

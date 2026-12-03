@@ -10,9 +10,10 @@ import pl.betstream.wallet.application.port.in.ReserveFunds;
 
 /**
  * Consumes {@code bet.placed} (group {@code wallet-service}) and reserves each bet's stake. Safe
- * against redelivery without {@code processed_events} (Stage 6): a bet whose stake is reserved is
- * skipped, and the ledger's unique index backs that up. A failing record (e.g. an optimistic-lock
- * conflict with another bet of the same user) is retried by {@code KafkaConsumerConfig}.
+ * against redelivery: an event already in {@code processed_events} changes nothing, a bet whose stake
+ * is reserved is skipped, and the ledger's unique index backs that up. Optimistic-lock conflicts are
+ * retried by the {@link ReserveFunds} bean itself; anything still failing is retried with backoff and
+ * then dead-lettered by {@code KafkaConsumerConfig}.
  */
 @Component
 public class BetPlacedListener {
@@ -23,10 +24,10 @@ public class BetPlacedListener {
         this.reserveFunds = reserveFunds;
     }
 
-    /** @throws EventSerializationException if the payload is not a valid {@link BetPlacedEvent} (not retried) */
+    /** @throws EventSerializationException if the payload is not a valid {@link BetPlacedEvent} (sent to {@code bet.placed.DLT} at once) */
     @KafkaListener(topics = Topics.BET_PLACED)
     public void onMessage(String payload) {
         BetPlacedEvent event = EventJson.read(payload, BetPlacedEvent.class);
-        reserveFunds.reserve(event.betId(), event.userId(), event.stake());
+        reserveFunds.reserve(event.eventId(), event.betId(), event.userId(), event.stake());
     }
 }

@@ -55,7 +55,8 @@ import pl.betstream.settlement.domain.Settlement;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({TestcontainersConfiguration.Postgres.class, JpaMatches.class, JpaAcceptedBets.class, JpaSettlements.class,
-        SpringTransactions.class, OutboxSettlementAnnouncements.class, SettlementPersistenceIT.Services.class})
+        SpringTransactions.class, OutboxSettlementAnnouncements.class, JdbcProcessedEvents.class,
+        SettlementPersistenceIT.Services.class})
 class SettlementPersistenceIT {
 
     @Autowired
@@ -73,16 +74,17 @@ class SettlementPersistenceIT {
 
         @Bean
         SettleMatchService settleMatchService(JpaMatches matches, JpaSettlements settlements,
-                OutboxSettlementAnnouncements announcements, SpringTransactions transactions, Clock clock) {
-            return new SettleMatchService(matches, settlements, announcements, transactions, clock);
+                OutboxSettlementAnnouncements announcements, JdbcProcessedEvents processedEvents,
+                SpringTransactions transactions, Clock clock) {
+            return new SettleMatchService(matches, settlements, announcements, processedEvents, transactions, clock);
         }
 
         @Bean
         RecordAcceptedBetService recordAcceptedBetService(JpaMatches matches, JpaAcceptedBets acceptedBets,
                 JpaSettlements settlements, OutboxSettlementAnnouncements announcements,
-                SpringTransactions transactions, Clock clock) {
-            return new RecordAcceptedBetService(matches, acceptedBets, settlements, announcements, transactions,
-                    clock);
+                JdbcProcessedEvents processedEvents, SpringTransactions transactions, Clock clock) {
+            return new RecordAcceptedBetService(matches, acceptedBets, settlements, announcements, processedEvents,
+                    transactions, clock);
         }
     }
 
@@ -114,7 +116,7 @@ class SettlementPersistenceIT {
 
     @BeforeEach
     void emptyTables() {
-        jdbc.update("TRUNCATE settlements, accepted_bets, matches, outbox");
+        jdbc.update("TRUNCATE settlements, accepted_bets, matches, outbox, processed_events");
     }
 
     private UUID insertAcceptedBet() {
@@ -135,15 +137,30 @@ class SettlementPersistenceIT {
     // --- Schema (task 3.2) ---
 
     @Test
-    void flywayAppliedV1() {
+    void flywayAppliedV1AndV2() {
         String version = jdbc.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1",
                 String.class);
 
-        assertThat(version).isEqualTo("1");
+        assertThat(version).isEqualTo("2");
         assertThat(jdbc.queryForList(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'", String.class))
-                .contains("matches", "accepted_bets", "settlements", "outbox");
+                .contains("matches", "accepted_bets", "settlements", "outbox", "processed_events");
+    }
+
+    @Test
+    void sameEventIdIsAppliedOnce() {
+        UUID matchId = UUID.randomUUID();
+        UUID event = UUID.randomUUID();
+        recordAcceptedBet.accepted(UUID.randomUUID(), bet(matchId, "1", ACCEPTED));
+        settleMatch.finished(event, matchId, "1");
+
+        assertThat(settleMatch.finished(event, matchId, "1").duplicateEvent()).isTrue();
+
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM settlements WHERE match_id = ?", Integer.class, matchId))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM processed_events WHERE event_id = ?", Integer.class,
+                event)).isEqualTo(1);
     }
 
     @Test
@@ -370,9 +387,9 @@ class SettlementPersistenceIT {
     void settlementWritesOnePendingOutboxRowKeyedByBetId() {
         UUID matchId = UUID.randomUUID();
         AcceptedBet bet = bet(matchId, "1", ACCEPTED);
-        recordAcceptedBet.accepted(bet);
+        recordAcceptedBet.accepted(UUID.randomUUID(), bet);
 
-        settleMatch.finished(matchId, "1");
+        settleMatch.finished(UUID.randomUUID(), matchId, "1");
 
         Map<String, Object> row = jdbc.queryForMap("SELECT * FROM outbox");
         assertThat(row).containsEntry("aggregate_id", bet.betId())
@@ -396,13 +413,13 @@ class SettlementPersistenceIT {
         UUID matchId = UUID.randomUUID();
         AcceptedBet first = bet(matchId, "1", ACCEPTED);
         AcceptedBet second = bet(matchId, "2", ACCEPTED.plusSeconds(1));
-        recordAcceptedBet.accepted(first);
-        recordAcceptedBet.accepted(second);
+        recordAcceptedBet.accepted(UUID.randomUUID(), first);
+        recordAcceptedBet.accepted(UUID.randomUUID(), second);
         // The first announcement is stored, the second fails: nothing of the match may remain.
         doThrow(new QueryTimeoutException("outbox unavailable")).when(outbox)
                 .save(argThat(row -> row != null && second.betId().equals(row.aggregateId())));
 
-        assertThatThrownBy(() -> settleMatch.finished(matchId, "1")).isInstanceOf(QueryTimeoutException.class);
+        assertThatThrownBy(() -> settleMatch.finished(UUID.randomUUID(), matchId, "1")).isInstanceOf(QueryTimeoutException.class);
 
         assertThat(jdbc.queryForObject("SELECT count(*) FROM settlements", Integer.class)).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox", Integer.class)).isZero();
@@ -411,16 +428,16 @@ class SettlementPersistenceIT {
 
         // Processed again later.
         reset(outbox);
-        assertThat(settleMatch.finished(matchId, "1").settled()).isEqualTo(2);
+        assertThat(settleMatch.finished(UUID.randomUUID(), matchId, "1").settled()).isEqualTo(2);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM outbox", Integer.class)).isEqualTo(2);
     }
 
     @Test
     void lateBetIsSettledWithItsAnnouncement() {
         UUID matchId = UUID.randomUUID();
-        settleMatch.finished(matchId, "2");
+        settleMatch.finished(UUID.randomUUID(), matchId, "2");
 
-        recordAcceptedBet.accepted(bet(matchId, "1", ACCEPTED));
+        recordAcceptedBet.accepted(UUID.randomUUID(), bet(matchId, "1", ACCEPTED));
 
         assertThat(jdbc.queryForObject("SELECT outcome FROM settlements", String.class)).isEqualTo("LOST");
         assertThat(EventJson.read(jdbc.queryForObject("SELECT payload FROM outbox", String.class),
@@ -435,17 +452,17 @@ class SettlementPersistenceIT {
         for (int round = 0; round < rounds; round++) {
             UUID matchId = UUID.randomUUID();
             // An earlier bet already created the match's row (committed), as in production.
-            recordAcceptedBet.accepted(bet(matchId, "X", ACCEPTED.minusSeconds(60)));
+            recordAcceptedBet.accepted(UUID.randomUUID(), bet(matchId, "X", ACCEPTED.minusSeconds(60)));
             AcceptedBet bet = bet(matchId, round % 2 == 0 ? "1" : "2", ACCEPTED);
             CyclicBarrier start = new CyclicBarrier(2);
 
             CompletableFuture<?> finish = CompletableFuture.runAsync(() -> {
                 awaitBarrier(start);
-                settleMatch.finished(matchId, "1");
+                settleMatch.finished(UUID.randomUUID(), matchId, "1");
             });
             CompletableFuture<?> accept = CompletableFuture.runAsync(() -> {
                 awaitBarrier(start);
-                recordAcceptedBet.accepted(bet);
+                recordAcceptedBet.accepted(UUID.randomUUID(), bet);
             });
             CompletableFuture.allOf(finish, accept).get(30, TimeUnit.SECONDS);
 

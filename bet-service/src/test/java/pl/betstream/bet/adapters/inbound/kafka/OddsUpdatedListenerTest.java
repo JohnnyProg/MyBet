@@ -31,7 +31,7 @@ class OddsUpdatedListenerTest {
 
         listener.onMessage(EventJson.write(event));
 
-        verify(updateOdds).update(new Odds(matchId, "1X2", new BigDecimal("2.10"), new BigDecimal("3.40"),
+        verify(updateOdds).update(event.eventId(), new Odds(matchId, "1X2", new BigDecimal("2.10"), new BigDecimal("3.40"),
                 new BigDecimal("3.00"), 17, occurredAt));
     }
 

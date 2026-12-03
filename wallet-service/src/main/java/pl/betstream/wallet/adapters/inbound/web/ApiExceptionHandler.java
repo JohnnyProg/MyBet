@@ -44,6 +44,8 @@ import pl.betstream.wallet.domain.WalletNotFoundException;
 @RestControllerAdvice
 public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
 
+    static final String RETRY_AFTER_SECONDS = "1";
+
     // --- 400: request validation ---
 
     @Override
@@ -179,13 +181,16 @@ public class ApiExceptionHandler extends ResponseEntityExceptionHandler {
         return problem;
     }
 
+    /** Fail closed (Stage 6): refused fast with {@code Retry-After}, so clients back off and retry. */
     @ExceptionHandler(ServiceUnavailableException.class)
-    ProblemDetail serviceUnavailable(ServiceUnavailableException exception) {
+    ResponseEntity<ProblemDetail> serviceUnavailable(ServiceUnavailableException exception) {
         logger.warn("Refusing request: " + exception.getMessage(), exception);
         ProblemDetail problem = ProblemDetail.forStatusAndDetail(HttpStatus.SERVICE_UNAVAILABLE,
                 exception.getMessage() + "; retry later");
         problem.setTitle("Service unavailable");
-        return problem;
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .header(HttpHeaders.RETRY_AFTER, RETRY_AFTER_SECONDS)
+                .body(problem);
     }
 
     // --- 500 ---

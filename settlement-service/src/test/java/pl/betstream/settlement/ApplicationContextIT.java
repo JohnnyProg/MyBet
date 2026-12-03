@@ -41,6 +41,12 @@ class ApplicationContextIT {
     }
 
     @Test
+    void deadLetterTopicsOfConsumedTopicsAreCreated() {
+        assertThat(kafkaAdmin.describeTopics("bet.accepted.DLT", "match.events.DLT"))
+                .containsOnlyKeys("bet.accepted.DLT", "match.events.DLT");
+    }
+
+    @Test
     void producerWaitsForAllReplicasAndIsIdempotent() {
         assertThat(producerFactory.getConfigurationProperties())
                 .containsEntry("acks", "all")

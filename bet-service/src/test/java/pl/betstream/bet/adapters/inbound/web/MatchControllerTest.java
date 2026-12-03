@@ -6,6 +6,7 @@ import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -32,6 +33,7 @@ import pl.betstream.bet.application.port.out.OddsCache;
 import pl.betstream.bet.application.port.out.OutboxRecords;
 import pl.betstream.bet.application.port.out.PlacedBets;
 import pl.betstream.bet.application.port.out.RateLimiter;
+import pl.betstream.bet.application.port.out.ProcessedEvents;
 import pl.betstream.bet.application.port.out.Transactions;
 import pl.betstream.bet.config.ApplicationConfig;
 import pl.betstream.bet.domain.Match;
@@ -78,6 +80,9 @@ class MatchControllerTest {
 
     @MockitoBean
     private Transactions transactions;
+
+    @MockitoBean
+    private ProcessedEvents processedEvents;
 
     private static final UUID MATCH = UUID.fromString("0c7d2e5a-3b9f-4c11-8e2d-6a5b4c3d2e1f");
 
@@ -173,6 +178,7 @@ class MatchControllerTest {
 
         mvc.perform(get("/matches/{id}/odds", MATCH))
                 .andExpect(status().isServiceUnavailable())
+                .andExpect(header().string("Retry-After", "1"))
                 .andExpect(content().contentType(MediaType.APPLICATION_PROBLEM_JSON))
                 .andExpect(jsonPath("$.detail").value("odds cannot be read: Redis is unavailable; retry later"));
     }

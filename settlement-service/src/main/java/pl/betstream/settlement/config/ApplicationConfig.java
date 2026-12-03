@@ -8,6 +8,7 @@ import pl.betstream.settlement.application.RecordAcceptedBetService;
 import pl.betstream.settlement.application.SettleMatchService;
 import pl.betstream.settlement.application.port.out.AcceptedBets;
 import pl.betstream.settlement.application.port.out.Matches;
+import pl.betstream.settlement.application.port.out.ProcessedEvents;
 import pl.betstream.settlement.application.port.out.SettlementAnnouncements;
 import pl.betstream.settlement.application.port.out.Settlements;
 import pl.betstream.settlement.application.port.out.Transactions;
@@ -24,13 +25,16 @@ public class ApplicationConfig {
 
     @Bean
     SettleMatchService settleMatchService(Matches matches, Settlements settlements,
-            SettlementAnnouncements announcements, Transactions transactions, Clock clock) {
-        return new SettleMatchService(matches, settlements, announcements, transactions, clock);
+            SettlementAnnouncements announcements, ProcessedEvents processedEvents, Transactions transactions,
+            Clock clock) {
+        return new SettleMatchService(matches, settlements, announcements, processedEvents, transactions, clock);
     }
 
     @Bean
     RecordAcceptedBetService recordAcceptedBetService(Matches matches, AcceptedBets acceptedBets,
-            Settlements settlements, SettlementAnnouncements announcements, Transactions transactions, Clock clock) {
-        return new RecordAcceptedBetService(matches, acceptedBets, settlements, announcements, transactions, clock);
+            Settlements settlements, SettlementAnnouncements announcements, ProcessedEvents processedEvents,
+            Transactions transactions, Clock clock) {
+        return new RecordAcceptedBetService(matches, acceptedBets, settlements, announcements, processedEvents,
+                transactions, clock);
     }
 }

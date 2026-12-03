@@ -8,18 +8,18 @@ public interface RecordFundsOutcome {
 
     /**
      * The wallet reserved the stake: the bet becomes {@code ACCEPTED} and {@code bet.accepted} is
-     * recorded in the same transaction. A repeat changes nothing; a contradicting outcome is
-     * logged and ignored.
+     * recorded in the same transaction. A repeat (an already processed {@code eventId}, or the same
+     * decision) changes nothing; a contradicting outcome is logged and ignored.
      *
      * @throws pl.betstream.bet.application.UnknownBetException if no bet has this id
      */
-    void fundsReserved(UUID betId);
+    void fundsReserved(UUID eventId, UUID betId);
 
     /**
      * The wallet could not reserve the stake: the bet becomes {@code REJECTED} with the reason. A
-     * repeat changes nothing; a contradicting outcome is logged and ignored.
+     * repeat (by {@code eventId} or decision) changes nothing; a contradicting outcome is logged and ignored.
      *
      * @throws pl.betstream.bet.application.UnknownBetException if no bet has this id
      */
-    void fundsRejected(UUID betId, RejectionReason reason);
+    void fundsRejected(UUID eventId, UUID betId, RejectionReason reason);
 }

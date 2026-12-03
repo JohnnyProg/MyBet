@@ -23,12 +23,13 @@ class RecordFundsOutcomeServiceTest {
     private final InMemoryPlacedBets bets = new InMemoryPlacedBets();
     private final InMemoryAcceptedBets acceptedBets = new InMemoryAcceptedBets(transactions);
     private final RecordingBetStatusNotifier notifier = new RecordingBetStatusNotifier(transactions);
+    private final InMemoryProcessedEvents processedEvents = new InMemoryProcessedEvents();
     private final RecordFundsOutcomeService service =
-            new RecordFundsOutcomeService(bets, acceptedBets, notifier, transactions);
+            new RecordFundsOutcomeService(bets, acceptedBets, notifier, processedEvents, transactions);
 
     @BeforeEach
     void pendingBet() {
-        transactions.register(bets, acceptedBets);
+        transactions.register(bets, acceptedBets, processedEvents);
         bets.put(Bet.restore(BET, UUID.randomUUID(), UUID.randomUUID(), MatchResult.HOME_WIN, new BigDecimal("50"),
                 new BigDecimal("2.10"), BetStatus.PENDING, Optional.empty(), NOW));
     }
@@ -41,7 +42,7 @@ class RecordFundsOutcomeServiceTest {
 
     @Test
     void fundsReservedAcceptsTheBetRecordsBetAcceptedAndNotifiesAfterCommit() {
-        service.fundsReserved(BET);
+        service.fundsReserved(UUID.randomUUID(), BET);
 
         assertThat(stored().status()).isEqualTo(BetStatus.ACCEPTED);
         assertThat(bets.updates).isEqualTo(1);
@@ -60,7 +61,7 @@ class RecordFundsOutcomeServiceTest {
 
     @Test
     void fundsRejectedRejectsWithReasonWithoutBetAccepted() {
-        service.fundsRejected(BET, RejectionReason.INSUFFICIENT_FUNDS);
+        service.fundsRejected(UUID.randomUUID(), BET, RejectionReason.INSUFFICIENT_FUNDS);
 
         assertThat(stored().status()).isEqualTo(BetStatus.REJECTED);
         assertThat(stored().rejectionReason()).contains(RejectionReason.INSUFFICIENT_FUNDS);
@@ -73,9 +74,9 @@ class RecordFundsOutcomeServiceTest {
 
     @Test
     void duplicateFundsReservedChangesNothing() {
-        service.fundsReserved(BET);
+        service.fundsReserved(UUID.randomUUID(), BET);
 
-        service.fundsReserved(BET);
+        service.fundsReserved(UUID.randomUUID(), BET);
 
         assertThat(bets.updates).isEqualTo(1);
         assertThat(acceptedBets.recorded()).hasSize(1);
@@ -84,9 +85,9 @@ class RecordFundsOutcomeServiceTest {
 
     @Test
     void duplicateFundsRejectedChangesNothing() {
-        service.fundsRejected(BET, RejectionReason.INSUFFICIENT_FUNDS);
+        service.fundsRejected(UUID.randomUUID(), BET, RejectionReason.INSUFFICIENT_FUNDS);
 
-        service.fundsRejected(BET, RejectionReason.INSUFFICIENT_FUNDS);
+        service.fundsRejected(UUID.randomUUID(), BET, RejectionReason.INSUFFICIENT_FUNDS);
 
         assertThat(bets.updates).isEqualTo(1);
         assertThat(notifier.notifications()).hasSize(1);
@@ -94,9 +95,9 @@ class RecordFundsOutcomeServiceTest {
 
     @Test
     void contradictingOutcomeIsIgnored() {
-        service.fundsRejected(BET, RejectionReason.INSUFFICIENT_FUNDS);
+        service.fundsRejected(UUID.randomUUID(), BET, RejectionReason.INSUFFICIENT_FUNDS);
 
-        service.fundsReserved(BET);
+        service.fundsReserved(UUID.randomUUID(), BET);
 
         assertThat(stored().status()).isEqualTo(BetStatus.REJECTED);
         assertThat(acceptedBets.recorded()).isEmpty();
@@ -106,9 +107,9 @@ class RecordFundsOutcomeServiceTest {
 
     @Test
     void contradictingRejectionOfAnAcceptedBetIsIgnored() {
-        service.fundsReserved(BET);
+        service.fundsReserved(UUID.randomUUID(), BET);
 
-        service.fundsRejected(BET, RejectionReason.WALLET_NOT_FOUND);
+        service.fundsRejected(UUID.randomUUID(), BET, RejectionReason.WALLET_NOT_FOUND);
 
         assertThat(stored().status()).isEqualTo(BetStatus.ACCEPTED);
         assertThat(stored().rejectionReason()).isEmpty();
@@ -120,7 +121,7 @@ class RecordFundsOutcomeServiceTest {
     void unknownBetIsReportedAndChangesNothing() {
         UUID unknown = UUID.randomUUID();
 
-        assertThatThrownBy(() -> service.fundsReserved(unknown))
+        assertThatThrownBy(() -> service.fundsReserved(UUID.randomUUID(), unknown))
                 .isInstanceOfSatisfying(UnknownBetException.class, e -> assertThat(e.betId()).isEqualTo(unknown))
                 .hasMessageContaining(unknown.toString());
         assertThat(bets.updates).isZero();
@@ -133,7 +134,7 @@ class RecordFundsOutcomeServiceTest {
     void failingBetAcceptedLeavesTheBetPendingAndNotifiesNoOne() {
         acceptedBets.failure = new IllegalStateException("outbox down");
 
-        assertThatThrownBy(() -> service.fundsReserved(BET)).hasMessage("outbox down");
+        assertThatThrownBy(() -> service.fundsReserved(UUID.randomUUID(), BET)).hasMessage("outbox down");
 
         assertThat(stored().status()).isEqualTo(BetStatus.PENDING);
         assertThat(notifier.notifications()).isEmpty();
@@ -144,9 +145,36 @@ class RecordFundsOutcomeServiceTest {
     void failingNotifierNeverFailsTheDecision() {
         notifier.failure = new IllegalStateException("stream broken");
 
-        service.fundsReserved(BET);
+        service.fundsReserved(UUID.randomUUID(), BET);
 
         assertThat(stored().status()).isEqualTo(BetStatus.ACCEPTED);
         assertThat(acceptedBets.recorded()).hasSize(1);
+    }
+
+    // --- processed_events (Stage 6) ---
+
+    @Test
+    void sameEventTwiceRecordsOneBetAcceptedAndOneNotification() {
+        UUID event = UUID.randomUUID();
+        service.fundsReserved(event, BET);
+
+        service.fundsReserved(event, BET);
+
+        assertThat(bets.updates).isEqualTo(1);
+        assertThat(acceptedBets.recorded()).hasSize(1);
+        assertThat(notifier.notifications()).hasSize(1);
+        assertThat(processedEvents.size()).isEqualTo(1);
+    }
+
+    @Test
+    void failedDecisionIsNotRecordedAsProcessed() {
+        UUID event = UUID.randomUUID();
+        acceptedBets.failure = new IllegalStateException("outbox down");
+
+        assertThatThrownBy(() -> service.fundsReserved(event, BET));
+
+        assertThat(processedEvents.contains(event)).isFalse();
+        service.fundsReserved(event, BET);
+        assertThat(stored().status()).isEqualTo(BetStatus.ACCEPTED);
     }
 }

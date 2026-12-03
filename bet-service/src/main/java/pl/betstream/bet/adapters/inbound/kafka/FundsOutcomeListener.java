@@ -13,8 +13,9 @@ import pl.betstream.events.WalletFundsReservedEvent;
 
 /**
  * Consumes wallet-service's outcomes ({@code wallet.funds-reserved}, {@code wallet.funds-rejected})
- * and applies them to bets. Safe against redelivery without {@code processed_events} (Stage 6): a
- * bet leaves {@code PENDING} only once, so a repeat changes nothing.
+ * and applies them to bets. Safe against redelivery: an event already in {@code processed_events}
+ * changes nothing, and a bet leaves {@code PENDING} only once. Outcomes for unknown bets and
+ * unreadable payloads go to {@code <topic>.DLT} at once.
  */
 @Component
 public class FundsOutcomeListener {
@@ -25,18 +26,18 @@ public class FundsOutcomeListener {
         this.recordFundsOutcome = recordFundsOutcome;
     }
 
-    /** @throws EventSerializationException if the payload is not a valid {@link WalletFundsReservedEvent} (not retried) */
+    /** @throws EventSerializationException if the payload is not a valid {@link WalletFundsReservedEvent} (dead-lettered at once) */
     @KafkaListener(topics = Topics.WALLET_FUNDS_RESERVED)
     public void onFundsReserved(String payload) {
         WalletFundsReservedEvent event = EventJson.read(payload, WalletFundsReservedEvent.class);
-        recordFundsOutcome.fundsReserved(event.betId());
+        recordFundsOutcome.fundsReserved(event.eventId(), event.betId());
     }
 
-    /** @throws EventSerializationException if the payload is not a valid {@link WalletFundsRejectedEvent} (not retried) */
+    /** @throws EventSerializationException if the payload is not a valid {@link WalletFundsRejectedEvent} (dead-lettered at once) */
     @KafkaListener(topics = Topics.WALLET_FUNDS_REJECTED)
     public void onFundsRejected(String payload) {
         WalletFundsRejectedEvent event = EventJson.read(payload, WalletFundsRejectedEvent.class);
-        recordFundsOutcome.fundsRejected(event.betId(), reason(event.reason()));
+        recordFundsOutcome.fundsRejected(event.eventId(), event.betId(), reason(event.reason()));
     }
 
     /** The contract's reason string as bet-service's own type (the contract only allows known reasons). */

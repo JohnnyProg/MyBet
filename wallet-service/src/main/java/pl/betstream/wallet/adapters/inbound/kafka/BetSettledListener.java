@@ -13,9 +13,10 @@ import pl.betstream.wallet.application.port.in.SettleFunds.BetResult;
 
 /**
  * Consumes {@code bet.settled} (group {@code wallet-service}) and settles each bet in its user's
- * wallet. Safe against redelivery without {@code processed_events} (Stage 6): a settled bet is
- * skipped, and the ledger's unique index backs that up. An optimistic-lock conflict is retried by
- * {@code KafkaConsumerConfig}; a bet without a reservation is logged and skipped.
+ * wallet. Safe against redelivery: an event already in {@code processed_events} changes nothing, a
+ * settled bet is skipped, and the ledger's unique index backs that up. Optimistic-lock conflicts are
+ * retried by the {@link SettleFunds} bean itself; a bet without a reservation goes to
+ * {@code bet.settled.DLT} at once.
  */
 @Component
 public class BetSettledListener {
@@ -27,13 +28,13 @@ public class BetSettledListener {
     }
 
     /**
-     * @throws EventSerializationException if the payload is not a valid {@link BetSettledEvent} (not retried)
-     * @throws NoReservationException      if the bet's stake was never reserved (not retried)
+     * @throws EventSerializationException if the payload is not a valid {@link BetSettledEvent} (dead-lettered at once)
+     * @throws NoReservationException      if the bet's stake was never reserved (dead-lettered at once)
      */
     @KafkaListener(topics = Topics.BET_SETTLED)
     public void onMessage(String payload) {
         BetSettledEvent event = EventJson.read(payload, BetSettledEvent.class);
-        settleFunds.settle(event.betId(), event.userId(), result(event.outcome()), event.payout());
+        settleFunds.settle(event.eventId(), event.betId(), event.userId(), result(event.outcome()), event.payout());
     }
 
     static BetResult result(BetOutcome outcome) {

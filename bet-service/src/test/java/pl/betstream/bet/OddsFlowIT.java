@@ -115,7 +115,7 @@ class OddsFlowIT {
     }
 
     @Test
-    void malformedMessageIsSkippedAndNextOneApplied(CapturedOutput output) throws Exception {
+    void malformedMessageIsDeadLetteredAndNextOneApplied(CapturedOutput output) throws Exception {
         UUID matchId = UUID.randomUUID();
 
         RecordMetadata malformed = publish(Topics.MATCH_EVENTS, matchId, "{this is not a match event");
@@ -123,8 +123,10 @@ class OddsFlowIT {
 
         await().atMost(TIMEOUT).untilAsserted(() -> mockMvc.perform(get("/matches"))
                 .andExpect(jsonPath("$[?(@.id == '%s')].status", matchId).value("STARTED")));
-        assertThat(output).contains("Skipping record %s-%d@%d".formatted(
+        assertThat(output).contains("Dead-lettering record %s-%d@%d".formatted(
                 malformed.topic(), malformed.partition(), malformed.offset()));
+        assertThat(DeadLetters.awaitKeyed(kafkaContainer.getBootstrapServers(), "match.events.DLT",
+                matchId.toString(), TIMEOUT).value()).isEqualTo("{this is not a match event");
     }
 
     @Test

@@ -268,6 +268,23 @@ class BetSagaIT {
     }
 
     @Test
+    void sameFundsReservedEventTwiceIsRecognisedByItsEventId(CapturedOutput output) throws Exception {
+        UUID user = UUID.randomUUID();
+        UUID betId = placeBet(user, openMatch());
+        String event = EventJson.write(new WalletFundsReservedEvent(UUID.randomUUID(), betId, user,
+                new BigDecimal("50.00"), Instant.now()));
+        kafka.send(Topics.WALLET_FUNDS_RESERVED, betId.toString(), event).get();
+        awaitBetStatus(betId, "ACCEPTED");
+
+        kafka.send(Topics.WALLET_FUNDS_RESERVED, betId.toString(), event).get();
+
+        await().atMost(TIMEOUT).until(() -> output.getOut().contains("for bet " + betId + ": already processed"));
+        assertThat(acceptedRecords(betId)).isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM processed_events WHERE event_id = ?", Integer.class,
+                EventJson.read(event, WalletFundsReservedEvent.class).eventId())).isEqualTo(1);
+    }
+
+    @Test
     void contradictingOutcomeIsLoggedAndIgnored(CapturedOutput output) throws Exception {
         UUID user = UUID.randomUUID();
         UUID betId = placeBet(user, openMatch());
@@ -284,7 +301,7 @@ class BetSagaIT {
     }
 
     @Test
-    void unknownBetIsSkippedAndTheNextMessageProcessed(CapturedOutput output) throws Exception {
+    void unknownBetIsDeadLetteredAndTheNextMessageProcessed(CapturedOutput output) throws Exception {
         UUID unknown = UUID.randomUUID();
         UUID user = UUID.randomUUID();
         UUID betId = placeBet(user, openMatch());
@@ -297,10 +314,13 @@ class BetSagaIT {
         awaitBetStatus(betId, "ACCEPTED");
         assertThat(output.getOut()).contains(unknown.toString());
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bets WHERE id = ?", Integer.class, unknown)).isZero();
+        assertThat(DeadLetters.header(DeadLetters.awaitKeyed(kafkaContainer.getBootstrapServers(),
+                "wallet.funds-reserved.DLT", betId.toString(), TIMEOUT), "kafka_dlt-exception-cause-fqcn"))
+                .isEqualTo("pl.betstream.bet.application.UnknownBetException");
     }
 
     @Test
-    void malformedPayloadIsSkippedAndTheNextMessageProcessed() throws Exception {
+    void malformedPayloadIsDeadLetteredAndTheNextMessageProcessed() throws Exception {
         UUID user = UUID.randomUUID();
         UUID betId = placeBet(user, openMatch());
 
@@ -309,6 +329,8 @@ class BetSagaIT {
 
         awaitBetStatus(betId, "REJECTED");
         mvc.perform(get("/bets/{id}", betId)).andExpect(jsonPath("$.rejectionReason").value("WALLET_NOT_FOUND"));
+        assertThat(DeadLetters.awaitKeyed(kafkaContainer.getBootstrapServers(), "wallet.funds-rejected.DLT",
+                betId.toString(), TIMEOUT).value()).isEqualTo("not-json");
     }
 
     // --- bet-status-stream ---

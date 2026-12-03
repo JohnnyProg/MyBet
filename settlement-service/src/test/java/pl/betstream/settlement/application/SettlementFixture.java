@@ -18,11 +18,18 @@ class SettlementFixture {
     final InMemoryAcceptedBets acceptedBets = new InMemoryAcceptedBets(transactions);
     final InMemorySettlements settlements = new InMemorySettlements(transactions, acceptedBets);
     final InMemorySettlementAnnouncements announcements = new InMemorySettlementAnnouncements(transactions);
+    final InMemoryProcessedEvents processedEvents = new InMemoryProcessedEvents();
+
+    {
+        transactions.register(processedEvents);
+    }
+
     private final Clock clock = Clock.fixed(NOW, ZoneOffset.UTC);
     final SettleMatchService settleMatch =
-            new SettleMatchService(matches, settlements, announcements, transactions, clock);
+            new SettleMatchService(matches, settlements, announcements, processedEvents, transactions, clock);
     final RecordAcceptedBetService recordAcceptedBet =
-            new RecordAcceptedBetService(matches, acceptedBets, settlements, announcements, transactions, clock);
+            new RecordAcceptedBetService(matches, acceptedBets, settlements, announcements, processedEvents,
+                    transactions, clock);
 
     static AcceptedBet bet(UUID matchId, String selection, String stake, String odds) {
         return new AcceptedBet(UUID.randomUUID(), UUID.randomUUID(), matchId, selection, new BigDecimal(stake),

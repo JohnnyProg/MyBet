@@ -32,7 +32,7 @@ class MatchEventsListenerTest {
 
         listener.onMessage(EventJson.write(event));
 
-        verify(recordMatchEvent).record(
+        verify(recordMatchEvent).record(event.eventId(),
                 new MatchSnapshot(MATCH, "Lions", "Tigers", KICKOFF, MatchStatus.FINISHED, MatchResult.AWAY_WIN));
     }
 
@@ -43,7 +43,7 @@ class MatchEventsListenerTest {
 
         listener.onMessage(EventJson.write(event));
 
-        verify(recordMatchEvent).record(
+        verify(recordMatchEvent).record(event.eventId(),
                 new MatchSnapshot(MATCH, "Lions", "Tigers", KICKOFF, MatchStatus.CREATED, null));
     }
 

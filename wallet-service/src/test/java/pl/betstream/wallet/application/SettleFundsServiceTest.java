@@ -25,12 +25,13 @@ class SettleFundsServiceTest {
     private final InMemoryWallets wallets = new InMemoryWallets();
     private final InMemoryLedger ledger = new InMemoryLedger();
     private final InMemoryTransactions transactions = new InMemoryTransactions();
-    private final SettleFundsService service =
-            new SettleFundsService(wallets, ledger, transactions, Clock.fixed(NOW, ZoneOffset.UTC));
+    private final InMemoryProcessedEvents processedEvents = new InMemoryProcessedEvents();
+    private final SettleFundsService service = new SettleFundsService(wallets, ledger, processedEvents,
+            transactions, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
     void registerFakes() {
-        transactions.register(wallets, ledger);
+        transactions.register(wallets, ledger, processedEvents);
     }
 
     /** A wallet with the given balances, where {@code betId}'s stake of {@code stake} was reserved. */
@@ -51,7 +52,7 @@ class SettleFundsServiceTest {
     void wonBetReleasesStakeAndPaysOutWithOnePayoutEntry() {
         givenReserved(BET, "70", "30", "30");
 
-        assertThat(service.settle(BET, USER, BetResult.WON, new BigDecimal("63.00"))).isEqualTo(Outcome.PAID_OUT);
+        assertThat(service.settle(UUID.randomUUID(), BET, USER, BetResult.WON, new BigDecimal("63.00"))).isEqualTo(Outcome.PAID_OUT);
 
         assertThat(wallet().available()).isEqualTo(new BigDecimal("133.00"));
         assertThat(wallet().reserved()).isEqualTo(new BigDecimal("0.00"));
@@ -69,7 +70,7 @@ class SettleFundsServiceTest {
     void lostBetConsumesStakeWithOneLossEntry() {
         givenReserved(BET, "70", "30", "30");
 
-        assertThat(service.settle(BET, USER, BetResult.LOST, BigDecimal.ZERO)).isEqualTo(Outcome.LOSS_RECORDED);
+        assertThat(service.settle(UUID.randomUUID(), BET, USER, BetResult.LOST, BigDecimal.ZERO)).isEqualTo(Outcome.LOSS_RECORDED);
 
         assertThat(wallet().available()).isEqualTo(new BigDecimal("70.00"));
         assertThat(wallet().reserved()).isEqualTo(new BigDecimal("0.00"));
@@ -86,7 +87,7 @@ class SettleFundsServiceTest {
         givenReserved(BET, "0", "50", "30");
         ledger.append(LedgerEntry.reservation(UUID.randomUUID(), USER, other, new BigDecimal("20"), NOW));
 
-        service.settle(BET, USER, BetResult.LOST, BigDecimal.ZERO);
+        service.settle(UUID.randomUUID(), BET, USER, BetResult.LOST, BigDecimal.ZERO);
 
         assertThat(wallet().reserved()).isEqualTo(new BigDecimal("20.00"));
     }
@@ -94,13 +95,13 @@ class SettleFundsServiceTest {
     @Test
     void repeatedSettlementChangesNothing() {
         givenReserved(BET, "70", "30", "30");
-        service.settle(BET, USER, BetResult.WON, new BigDecimal("63"));
+        service.settle(UUID.randomUUID(), BET, USER, BetResult.WON, new BigDecimal("63"));
         Wallet afterFirst = wallet();
 
-        assertThat(service.settle(BET, USER, BetResult.WON, new BigDecimal("63")))
+        assertThat(service.settle(UUID.randomUUID(), BET, USER, BetResult.WON, new BigDecimal("63")))
                 .isEqualTo(Outcome.ALREADY_SETTLED);
         // Even a contradicting repeat changes nothing: the first settlement is final.
-        assertThat(service.settle(BET, USER, BetResult.LOST, BigDecimal.ZERO)).isEqualTo(Outcome.ALREADY_SETTLED);
+        assertThat(service.settle(UUID.randomUUID(), BET, USER, BetResult.LOST, BigDecimal.ZERO)).isEqualTo(Outcome.ALREADY_SETTLED);
 
         assertThat(wallet()).isEqualTo(afterFirst);
         assertThat(entries(LedgerEntryType.PAYOUT)).isEqualTo(1);
@@ -108,10 +109,34 @@ class SettleFundsServiceTest {
     }
 
     @Test
+    void sameEventTwiceDoesNotDoubleThePayout() {
+        givenReserved(BET, "0", "30", "30");
+        UUID event = UUID.randomUUID();
+        service.settle(event, BET, USER, BetResult.WON, new BigDecimal("60"));
+
+        assertThat(service.settle(event, BET, USER, BetResult.WON, new BigDecimal("60")))
+                .isEqualTo(Outcome.DUPLICATE_EVENT);
+
+        assertThat(wallet().available()).isEqualTo(new BigDecimal("60.00"));
+        assertThat(wallet().reserved()).isEqualTo(new BigDecimal("0.00"));
+        assertThat(entries(LedgerEntryType.PAYOUT)).isEqualTo(1);
+    }
+
+    @Test
+    void refusedSettlementIsNotRecordedAsProcessed() {
+        wallets.put(Wallet.restore(USER, new BigDecimal("100"), BigDecimal.ZERO, 0));
+        UUID event = UUID.randomUUID();
+
+        assertThatThrownBy(() -> service.settle(event, BET, USER, BetResult.WON, new BigDecimal("63")))
+                .isInstanceOf(NoReservationException.class);
+        assertThat(processedEvents.contains(event)).isFalse();
+    }
+
+    @Test
     void betWithoutReservationIsRefusedAndChangesNothing() {
         wallets.put(Wallet.restore(USER, new BigDecimal("100"), BigDecimal.ZERO, 0));
 
-        assertThatThrownBy(() -> service.settle(BET, USER, BetResult.WON, new BigDecimal("63")))
+        assertThatThrownBy(() -> service.settle(UUID.randomUUID(), BET, USER, BetResult.WON, new BigDecimal("63")))
                 .isInstanceOf(NoReservationException.class)
                 .hasMessageContaining(BET.toString());
 
@@ -125,7 +150,7 @@ class SettleFundsServiceTest {
         UUID stranger = UUID.randomUUID();
         wallets.put(Wallet.restore(stranger, BigDecimal.ZERO, BigDecimal.ZERO, 0));
 
-        assertThatThrownBy(() -> service.settle(BET, stranger, BetResult.WON, new BigDecimal("63")))
+        assertThatThrownBy(() -> service.settle(UUID.randomUUID(), BET, stranger, BetResult.WON, new BigDecimal("63")))
                 .isInstanceOf(NoReservationException.class);
 
         assertThat(wallets.find(stranger).orElseThrow().available()).isEqualTo(new BigDecimal("0.00"));
@@ -137,7 +162,7 @@ class SettleFundsServiceTest {
         // Reserved 30 of 80; a payout of 31 must still release exactly 30.
         givenReserved(BET, "0", "80", "30");
 
-        service.settle(BET, USER, BetResult.WON, new BigDecimal("31"));
+        service.settle(UUID.randomUUID(), BET, USER, BetResult.WON, new BigDecimal("31"));
 
         assertThat(wallet().reserved()).isEqualTo(new BigDecimal("50.00"));
         assertThat(wallet().available()).isEqualTo(new BigDecimal("31.00"));
@@ -148,12 +173,12 @@ class SettleFundsServiceTest {
         givenReserved(BET, "70", "30", "30");
         wallets.saveFailure = new ConcurrentWalletUpdateException(USER, null);
 
-        assertThatThrownBy(() -> service.settle(BET, USER, BetResult.WON, new BigDecimal("63")))
+        assertThatThrownBy(() -> service.settle(UUID.randomUUID(), BET, USER, BetResult.WON, new BigDecimal("63")))
                 .isInstanceOf(ConcurrentWalletUpdateException.class);
         assertThat(entries(LedgerEntryType.PAYOUT)).isZero();
         assertThat(transactions.rolledBack).isEqualTo(1);
 
-        assertThat(service.settle(BET, USER, BetResult.WON, new BigDecimal("63"))).isEqualTo(Outcome.PAID_OUT);
+        assertThat(service.settle(UUID.randomUUID(), BET, USER, BetResult.WON, new BigDecimal("63"))).isEqualTo(Outcome.PAID_OUT);
         assertThat(wallet().available()).isEqualTo(new BigDecimal("133.00"));
     }
 
@@ -161,7 +186,7 @@ class SettleFundsServiceTest {
     void invalidPayoutOfAWinIsRejected() {
         givenReserved(BET, "70", "30", "30");
 
-        assertThatThrownBy(() -> service.settle(BET, USER, BetResult.WON, BigDecimal.ZERO))
+        assertThatThrownBy(() -> service.settle(UUID.randomUUID(), BET, USER, BetResult.WON, BigDecimal.ZERO))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessageStartingWith("payout ");
         assertThat(wallet().reserved()).isEqualTo(new BigDecimal("30.00"));

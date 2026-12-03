@@ -25,6 +25,7 @@ import pl.betstream.bet.application.port.out.Leaderboard;
 import pl.betstream.bet.application.port.out.OddsCache;
 import pl.betstream.bet.application.port.out.OutboxRecords;
 import pl.betstream.bet.application.port.out.PlacedBets;
+import pl.betstream.bet.application.port.out.ProcessedEvents;
 import pl.betstream.bet.application.port.out.RateLimiter;
 
 /** Wires the use cases (plain Java) to their ports' adapters. */
@@ -43,8 +44,9 @@ public class ApplicationConfig {
     }
 
     @Bean
-    RecordMatchEventService recordMatchEventService(MatchRepository matches) {
-        return new RecordMatchEventService(matches);
+    RecordMatchEventService recordMatchEventService(MatchRepository matches, ProcessedEvents processedEvents,
+            Transactions transactions) {
+        return new RecordMatchEventService(matches, processedEvents, transactions);
     }
 
     @Bean
@@ -53,8 +55,9 @@ public class ApplicationConfig {
     }
 
     @Bean
-    UpdateOddsService updateOddsService(OddsCache cache) {
-        return new UpdateOddsService(cache);
+    UpdateOddsService updateOddsService(OddsCache cache, ProcessedEvents processedEvents,
+            Transactions transactions) {
+        return new UpdateOddsService(cache, processedEvents, transactions);
     }
 
     @Bean
@@ -75,14 +78,14 @@ public class ApplicationConfig {
 
     @Bean
     RecordFundsOutcomeService recordFundsOutcomeService(PlacedBets placedBets, AcceptedBets acceptedBets,
-            BetStatusNotifier notifier, Transactions transactions) {
-        return new RecordFundsOutcomeService(placedBets, acceptedBets, notifier, transactions);
+            BetStatusNotifier notifier, ProcessedEvents processedEvents, Transactions transactions) {
+        return new RecordFundsOutcomeService(placedBets, acceptedBets, notifier, processedEvents, transactions);
     }
 
     @Bean
     RecordSettlementService recordSettlementService(PlacedBets placedBets, BetStatusNotifier notifier,
-            Leaderboard leaderboard, Transactions transactions) {
-        return new RecordSettlementService(placedBets, notifier, leaderboard, transactions);
+            Leaderboard leaderboard, ProcessedEvents processedEvents, Transactions transactions) {
+        return new RecordSettlementService(placedBets, notifier, leaderboard, processedEvents, transactions);
     }
 
     @Bean

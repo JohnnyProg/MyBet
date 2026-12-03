@@ -26,7 +26,7 @@ class RedisIdempotencyStoreTest {
     @SuppressWarnings("unchecked")
     private final ValueOperations<String, String> values = mock(ValueOperations.class);
     private final RedisConnectionFailureException failure = new RedisConnectionFailureException("connection refused");
-    private final RedisIdempotencyStore store = new RedisIdempotencyStore(redis, new WalletProperties(null));
+    private final RedisIdempotencyStore store = new RedisIdempotencyStore(redis, new WalletProperties(null, null));
 
     @Test
     void claimFailureBecomesServiceUnavailable() {

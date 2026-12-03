@@ -11,6 +11,9 @@ spring:
     redis:
       host: localhost
       port: 6379
+      # Fail fast when Redis is unreachable: POST /bets and GET odds answer 503 at once instead of hanging.
+      timeout: 2s
+      connect-timeout: 2s
   kafka:
     # The local Compose stack; override with SPRING_KAFKA_BOOTSTRAP_SERVERS.
     bootstrap-servers: localhost:9092
@@ -48,6 +51,14 @@ management:
         include: health
 
 betstream:
+  kafka:
+    consumer:
+      # A failing record is retried with exponential backoff, then published to <topic>.DLT.
+      retry:
+        max-retries: 3
+        initial-interval: 500ms
+        multiplier: 2.0
+        max-interval: 5s
   bets:
     rate-limit:
       # POST /bets requests per user per second; more get 429.

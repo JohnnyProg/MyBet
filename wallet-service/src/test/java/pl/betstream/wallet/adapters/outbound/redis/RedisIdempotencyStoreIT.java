@@ -44,7 +44,7 @@ class RedisIdempotencyStoreIT {
 
     private RedisIdempotencyStore store() {
         return new RedisIdempotencyStore(redis, new WalletProperties(
-                new WalletProperties.Idempotency(Duration.ofHours(24), Duration.ofSeconds(30))));
+                new WalletProperties.Idempotency(Duration.ofHours(24), Duration.ofSeconds(30)), null));
     }
 
     private String stored() {

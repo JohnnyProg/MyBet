@@ -22,7 +22,7 @@ class RecordAcceptedBetServiceTest {
     void betOfAnUnfinishedMatchIsOnlyRecorded() {
         AcceptedBet bet = bet(MATCH, "1", "50", "2.10");
 
-        assertThat(f.recordAcceptedBet.accepted(bet)).isEqualTo(Outcome.RECORDED);
+        assertThat(f.recordAcceptedBet.accepted(UUID.randomUUID(), bet)).isEqualTo(Outcome.RECORDED);
 
         assertThat(f.acceptedBets.bets).containsOnlyKeys(bet.betId());
         assertThat(f.settlements.settlements).isEmpty();
@@ -33,19 +33,19 @@ class RecordAcceptedBetServiceTest {
     @Test
     void duplicateBetAcceptedChangesNothing() {
         AcceptedBet bet = bet(MATCH, "1", "50", "2.10");
-        f.recordAcceptedBet.accepted(bet);
+        f.recordAcceptedBet.accepted(UUID.randomUUID(), bet);
 
-        assertThat(f.recordAcceptedBet.accepted(bet)).isEqualTo(Outcome.ALREADY_RECORDED);
+        assertThat(f.recordAcceptedBet.accepted(UUID.randomUUID(), bet)).isEqualTo(Outcome.ALREADY_RECORDED);
 
         assertThat(f.acceptedBets.bets).hasSize(1);
     }
 
     @Test
     void betAcceptedAfterFinishedIsSettledAtOnce() {
-        f.settleMatch.finished(MATCH, "X");
+        f.settleMatch.finished(UUID.randomUUID(), MATCH, "X");
         AcceptedBet bet = bet(MATCH, "X", "10.00", "3.40");
 
-        assertThat(f.recordAcceptedBet.accepted(bet)).isEqualTo(Outcome.RECORDED_AND_SETTLED);
+        assertThat(f.recordAcceptedBet.accepted(UUID.randomUUID(), bet)).isEqualTo(Outcome.RECORDED_AND_SETTLED);
 
         Settlement won = new Settlement(bet.betId(), bet.userId(), MATCH,
                 pl.betstream.settlement.domain.Outcome.WON, new BigDecimal("34.00"), NOW);
@@ -55,10 +55,10 @@ class RecordAcceptedBetServiceTest {
 
     @Test
     void lateLosingBetIsSettledLost() {
-        f.settleMatch.finished(MATCH, "1");
+        f.settleMatch.finished(UUID.randomUUID(), MATCH, "1");
         AcceptedBet bet = bet(MATCH, "2", "10.00", "3.40");
 
-        assertThat(f.recordAcceptedBet.accepted(bet)).isEqualTo(Outcome.RECORDED_AND_SETTLED);
+        assertThat(f.recordAcceptedBet.accepted(UUID.randomUUID(), bet)).isEqualTo(Outcome.RECORDED_AND_SETTLED);
 
         assertThat(f.announcements.announced).singleElement()
                 .satisfies(s -> assertThat(s.outcome()).isEqualTo(pl.betstream.settlement.domain.Outcome.LOST));
@@ -66,11 +66,11 @@ class RecordAcceptedBetServiceTest {
 
     @Test
     void duplicateOfASettledLateBetChangesNothing() {
-        f.settleMatch.finished(MATCH, "X");
+        f.settleMatch.finished(UUID.randomUUID(), MATCH, "X");
         AcceptedBet bet = bet(MATCH, "X", "10.00", "3.40");
-        f.recordAcceptedBet.accepted(bet);
+        f.recordAcceptedBet.accepted(UUID.randomUUID(), bet);
 
-        assertThat(f.recordAcceptedBet.accepted(bet)).isEqualTo(Outcome.ALREADY_RECORDED);
+        assertThat(f.recordAcceptedBet.accepted(UUID.randomUUID(), bet)).isEqualTo(Outcome.ALREADY_RECORDED);
 
         assertThat(f.announcements.announced).hasSize(1);
     }
@@ -83,7 +83,7 @@ class RecordAcceptedBetServiceTest {
         AcceptedBet changed = new AcceptedBet(original.betId(), original.userId(), MATCH, "2",
                 new BigDecimal("99"), new BigDecimal("9.99"), NOW);
 
-        assertThat(f.recordAcceptedBet.accepted(changed)).isEqualTo(Outcome.RECORDED_AND_SETTLED);
+        assertThat(f.recordAcceptedBet.accepted(UUID.randomUUID(), changed)).isEqualTo(Outcome.RECORDED_AND_SETTLED);
 
         assertThat(f.announcements.announced).singleElement()
                 .satisfies(s -> assertThat(s.payout()).isEqualTo(new BigDecimal("105.00")));
@@ -91,13 +91,27 @@ class RecordAcceptedBetServiceTest {
 
     @Test
     void failingAnnouncementRollsBackTheBetToo() {
-        f.settleMatch.finished(MATCH, "1");
+        f.settleMatch.finished(UUID.randomUUID(), MATCH, "1");
         f.announcements.failing = true;
         AcceptedBet bet = bet(MATCH, "1", "50", "2.10");
 
-        assertThatThrownBy(() -> f.recordAcceptedBet.accepted(bet)).isInstanceOf(IllegalStateException.class);
+        assertThatThrownBy(() -> f.recordAcceptedBet.accepted(UUID.randomUUID(), bet)).isInstanceOf(IllegalStateException.class);
 
         assertThat(f.acceptedBets.bets).isEmpty();
         assertThat(f.settlements.settlements).isEmpty();
+    }
+
+    // --- processed_events (Stage 6) ---
+
+    @Test
+    void sameEventTwiceIsADuplicateAndChangesNothing() {
+        AcceptedBet bet = bet(MATCH, "1", "50", "2.10");
+        UUID event = UUID.randomUUID();
+        f.recordAcceptedBet.accepted(event, bet);
+
+        assertThat(f.recordAcceptedBet.accepted(event, bet)).isEqualTo(Outcome.DUPLICATE_EVENT);
+
+        assertThat(f.acceptedBets.bets).hasSize(1);
+        assertThat(f.processedEvents.contains(event)).isTrue();
     }
 }

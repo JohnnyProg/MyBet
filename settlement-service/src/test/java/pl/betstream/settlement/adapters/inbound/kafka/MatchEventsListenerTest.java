@@ -30,9 +30,10 @@ class MatchEventsListenerTest {
 
     @Test
     void finishedEventSettlesTheMatchWithItsResult() {
-        listener.onMessage(event(MatchEventType.FINISHED, "X"));
+        String payload = event(MatchEventType.FINISHED, "X");
+        listener.onMessage(payload);
 
-        verify(settleMatch).finished(MATCH, "X");
+        verify(settleMatch).finished(EventJson.read(payload, MatchEvent.class).eventId(), MATCH, "X");
     }
 
     @ParameterizedTest

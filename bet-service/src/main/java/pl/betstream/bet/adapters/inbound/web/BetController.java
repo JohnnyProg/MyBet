@@ -80,8 +80,10 @@ public class BetController {
                             + "and bound to the user and body of their first request")
             @RequestHeader(IDEMPOTENCY_HEADER) @NotBlank @Size(max = 100) String idempotencyKey,
             @Valid @RequestBody PlaceBetRequest request) {
+                
         PlacementResult result = placeBet.place(new PlaceBetCommand(userId, idempotencyKey, request.matchId(),
                 MatchResult.fromCode(request.selection()), request.stake(), request.expectedOdds()));
+
         return ResponseEntity.accepted()
                 .location(URI.create("/bets/" + result.betId()))
                 .body(PlaceBetResponse.from(result));

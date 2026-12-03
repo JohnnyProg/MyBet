@@ -12,15 +12,22 @@ import pl.betstream.wallet.application.ListWalletsService;
 import pl.betstream.wallet.application.GetWalletService;
 import pl.betstream.wallet.application.ReserveFundsService;
 import pl.betstream.wallet.application.SettleFundsService;
+import pl.betstream.wallet.application.port.in.Deposit;
+import pl.betstream.wallet.application.port.in.ReserveFunds;
+import pl.betstream.wallet.application.port.in.SettleFunds;
 import pl.betstream.wallet.application.port.out.FundsOutcomes;
 import pl.betstream.wallet.application.port.out.IdempotencyStore;
 import pl.betstream.wallet.application.port.out.Ledger;
+import pl.betstream.wallet.application.port.out.ProcessedEvents;
 import pl.betstream.wallet.application.port.out.Transactions;
 import pl.betstream.wallet.application.port.out.OutboxRecords;
 import pl.betstream.wallet.application.port.out.WalletDirectory;
 import pl.betstream.wallet.application.port.out.Wallets;
 
-/** Wires the use cases (plain Java) to their ports' adapters. */
+/**
+ * Wires the use cases (plain Java) to their ports' adapters. The wallet-changing use cases are exposed
+ * through {@link ConflictRetry}, so optimistic-lock conflicts are retried before callers see them.
+ */
 @Configuration
 @EnableConfigurationProperties(WalletProperties.class)
 public class ApplicationConfig {
@@ -35,9 +42,15 @@ public class ApplicationConfig {
     }
 
     @Bean
-    DepositService depositService(IdempotencyStore idempotency, Wallets wallets, Ledger ledger,
-            Transactions transactions, Clock clock) {
-        return new DepositService(idempotency, wallets, ledger, transactions, clock);
+    ConflictRetry conflictRetry(WalletProperties properties) {
+        return new ConflictRetry(properties.conflictRetry());
+    }
+
+    @Bean
+    Deposit deposit(IdempotencyStore idempotency, Wallets wallets, Ledger ledger, Transactions transactions,
+            Clock clock, ConflictRetry retry) {
+        DepositService service = new DepositService(idempotency, wallets, ledger, transactions, clock);
+        return (userId, key, amount) -> retry.run(() -> service.deposit(userId, key, amount));
     }
 
     @Bean
@@ -61,13 +74,18 @@ public class ApplicationConfig {
     }
 
     @Bean
-    ReserveFundsService reserveFundsService(Wallets wallets, Ledger ledger, FundsOutcomes outcomes,
-            Transactions transactions, Clock clock) {
-        return new ReserveFundsService(wallets, ledger, outcomes, transactions, clock);
+    ReserveFunds reserveFunds(Wallets wallets, Ledger ledger, FundsOutcomes outcomes,
+            ProcessedEvents processedEvents, Transactions transactions, Clock clock, ConflictRetry retry) {
+        ReserveFundsService service =
+                new ReserveFundsService(wallets, ledger, outcomes, processedEvents, transactions, clock);
+        return (eventId, betId, userId, stake) -> retry.run(() -> service.reserve(eventId, betId, userId, stake));
     }
 
     @Bean
-    SettleFundsService settleFundsService(Wallets wallets, Ledger ledger, Transactions transactions, Clock clock) {
-        return new SettleFundsService(wallets, ledger, transactions, clock);
+    SettleFunds settleFunds(Wallets wallets, Ledger ledger, ProcessedEvents processedEvents,
+            Transactions transactions, Clock clock, ConflictRetry retry) {
+        SettleFundsService service = new SettleFundsService(wallets, ledger, processedEvents, transactions, clock);
+        return (eventId, betId, userId, result, payout) ->
+                retry.run(() -> service.settle(eventId, betId, userId, result, payout));
     }
 }

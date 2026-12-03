@@ -12,8 +12,9 @@ import pl.betstream.events.MatchEvent;
 import pl.betstream.events.Topics;
 
 /**
- * Consumes {@code match.events} into the match catalog. Idempotent by construction (forward-only
- * status), so redelivered and replayed events are harmless.
+ * Consumes {@code match.events} into the match catalog. Redelivered events are recognised by their
+ * {@code eventId} ({@code processed_events}), and the forward-only status makes replays harmless too.
+ * Failures are retried with backoff, then dead-lettered to {@code match.events.DLT}.
  */
 @Component
 public class MatchEventsListener {
@@ -24,10 +25,11 @@ public class MatchEventsListener {
         this.recordMatchEvent = recordMatchEvent;
     }
 
-    /** @throws EventSerializationException if the payload is not a valid {@link MatchEvent} (not retried) */
+    /** @throws EventSerializationException if the payload is not a valid {@link MatchEvent} (dead-lettered at once) */
     @KafkaListener(topics = Topics.MATCH_EVENTS)
     public void onMessage(String payload) {
-        recordMatchEvent.record(toSnapshot(EventJson.read(payload, MatchEvent.class)));
+        MatchEvent event = EventJson.read(payload, MatchEvent.class);
+        recordMatchEvent.record(event.eventId(), toSnapshot(event));
     }
 
     static MatchSnapshot toSnapshot(MatchEvent event) {

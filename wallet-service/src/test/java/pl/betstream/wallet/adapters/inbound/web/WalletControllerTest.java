@@ -182,7 +182,8 @@ class WalletControllerTest {
         when(deposit.deposit(any(), any(), any()))
                 .thenThrow(new ServiceUnavailableException("Redis is unavailable", null));
 
-        expectProblem(mvc.perform(postDeposit("{\"amount\":100}")), 503);
+        expectProblem(mvc.perform(postDeposit("{\"amount\":100}")), 503)
+                .andExpect(header().string("Retry-After", "1"));
     }
 
     @Test

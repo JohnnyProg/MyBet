@@ -224,6 +224,8 @@ class SettlementFlowIT {
                 bet.betId())).isEqualTo(1);
         assertThat(settlementsOf(match)).isEqualTo(1);
         assertThat(keyed(settledUntil(bet.betId()), bet.betId())).hasSize(1);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM processed_events WHERE event_id IN (?, ?)",
+                Integer.class, bet.eventId(), finished.eventId())).isEqualTo(2);
     }
 
     @Test
@@ -241,7 +243,7 @@ class SettlementFlowIT {
     }
 
     @Test
-    void unreadablePayloadIsSkippedAndLaterEventsAreProcessed() throws Exception {
+    void unreadablePayloadIsDeadLetteredAndLaterEventsAreProcessed() throws Exception {
         UUID match = UUID.randomUUID();
         BetAcceptedEvent bet = bet(match, "2", "10", "2.00");
         kafka.send(Topics.BET_ACCEPTED, match.toString(), "not-json").get();
@@ -253,5 +255,9 @@ class SettlementFlowIT {
 
         assertThat(keyed(settledUntil(bet.betId()), bet.betId())).singleElement()
                 .satisfies(event -> assertThat(event.outcome()).isEqualTo(BetOutcome.WON));
+        for (String topic : new String[] {"bet.accepted.DLT", "match.events.DLT"}) {
+            assertThat(DeadLetters.awaitKeyed(kafkaContainer.getBootstrapServers(), topic, match.toString(), TIMEOUT)
+                    .value()).isEqualTo("not-json");
+        }
     }
 }

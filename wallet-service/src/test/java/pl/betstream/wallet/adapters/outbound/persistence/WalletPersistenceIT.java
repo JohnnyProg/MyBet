@@ -46,7 +46,7 @@ import pl.betstream.wallet.domain.Wallet;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({TestcontainersConfiguration.Postgres.class, JpaWallets.class, JpaLedger.class, SpringTransactions.class,
-        OutboxFundsOutcomes.class, WalletPersistenceIT.FixedClock.class})
+        OutboxFundsOutcomes.class, JdbcProcessedEvents.class, WalletPersistenceIT.FixedClock.class})
 class WalletPersistenceIT {
 
     private static final Instant NOW = Instant.parse("2026-12-03T12:00:00Z");
@@ -77,9 +77,12 @@ class WalletPersistenceIT {
     @Autowired
     private SpringTransactions transactions;
 
+    @Autowired
+    private JdbcProcessedEvents processedEvents;
+
     @BeforeEach
     void emptyTables() {
-        jdbc.update("TRUNCATE wallets, transactions, outbox");
+        jdbc.update("TRUNCATE wallets, transactions, outbox, processed_events");
     }
 
     private int count(String table) {
@@ -393,7 +396,8 @@ class WalletPersistenceIT {
     // --- Reservation: wallet, ledger and outbox in one transaction ---
 
     private ReserveFundsService reserveFunds() {
-        return new ReserveFundsService(wallets, ledger, outcomes, transactions, Clock.fixed(NOW, ZoneOffset.UTC));
+        return new ReserveFundsService(wallets, ledger, outcomes, processedEvents, transactions,
+                Clock.fixed(NOW, ZoneOffset.UTC));
     }
 
     private UUID walletWith(String available) {
@@ -412,7 +416,7 @@ class WalletPersistenceIT {
         UUID user = walletWith("100");
         UUID bet = UUID.randomUUID();
 
-        assertThat(reserveFunds().reserve(bet, user, new BigDecimal("30"))).isEqualTo(ReserveFunds.Outcome.RESERVED);
+        assertThat(reserveFunds().reserve(UUID.randomUUID(), bet, user, new BigDecimal("30"))).isEqualTo(ReserveFunds.Outcome.RESERVED);
 
         Wallet wallet = wallets.find(user).orElseThrow();
         assertThat(wallet.available()).isEqualTo(new BigDecimal("70.00"));
@@ -438,7 +442,7 @@ class WalletPersistenceIT {
         UUID user = walletWith("20");
         UUID bet = UUID.randomUUID();
 
-        assertThat(reserveFunds().reserve(bet, user, new BigDecimal("30")))
+        assertThat(reserveFunds().reserve(UUID.randomUUID(), bet, user, new BigDecimal("30")))
                 .isEqualTo(ReserveFunds.Outcome.REJECTED_INSUFFICIENT_FUNDS);
 
         assertThat(wallets.find(user).orElseThrow().available()).isEqualTo(new BigDecimal("20.00"));
@@ -458,13 +462,59 @@ class WalletPersistenceIT {
         UUID bet = UUID.randomUUID();
         doThrow(new IllegalStateException("outbox down")).when(outbox).save(any(OutboxEntity.class));
 
-        assertThatThrownBy(() -> reserveFunds().reserve(bet, user, new BigDecimal("30"))).hasMessage("outbox down");
+        assertThatThrownBy(() -> reserveFunds().reserve(UUID.randomUUID(), bet, user, new BigDecimal("30"))).hasMessage("outbox down");
 
         Wallet wallet = wallets.find(user).orElseThrow();
         assertThat(wallet.available()).isEqualTo(new BigDecimal("100.00"));
         assertThat(wallet.reserved()).isEqualTo(new BigDecimal("0.00"));
         assertThat(ledger.hasReservation(bet)).isFalse();
         assertThat(count("outbox")).isZero();
+    }
+
+    @Test
+    void outboxFailureDoesNotRecordTheEvent() {
+        UUID user = walletWith("100");
+        UUID event = UUID.randomUUID();
+        doThrow(new IllegalStateException("outbox down")).when(outbox).save(any(OutboxEntity.class));
+
+        assertThatThrownBy(() -> reserveFunds().reserve(event, UUID.randomUUID(), user, new BigDecimal("30")));
+
+        assertThat(count("processed_events")).isZero();
+    }
+
+    // --- processed_events (Stage 6) ---
+
+    @Test
+    void processedEventIsRecordedOnceAndARepeatReportsFalse() {
+        UUID event = UUID.randomUUID();
+
+        assertThat(transactions.inTransaction(() -> processedEvents.markProcessed(event))).isTrue();
+        assertThat(transactions.inTransaction(() -> processedEvents.markProcessed(event))).isFalse();
+
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM processed_events");
+        assertThat(row.get("event_id")).isEqualTo(event);
+        assertThat(((java.sql.Timestamp) row.get("processed_at")).toInstant()).isEqualTo(NOW);
+    }
+
+    @Test
+    void sameEventReservesOnceAndIsRecordedOnce() {
+        UUID user = walletWith("100");
+        UUID bet = UUID.randomUUID();
+        UUID event = UUID.randomUUID();
+
+        reserveFunds().reserve(event, bet, user, new BigDecimal("30"));
+        assertThat(reserveFunds().reserve(event, bet, user, new BigDecimal("30")))
+                .isEqualTo(ReserveFunds.Outcome.DUPLICATE_EVENT);
+
+        assertThat(wallets.find(user).orElseThrow().available()).isEqualTo(new BigDecimal("70.00"));
+        assertThat(count("outbox")).isEqualTo(1);
+        assertThat(count("processed_events")).isEqualTo(1);
+    }
+
+    @Test
+    void processedEventsOutsideATransactionAreRefused() {
+        assertThatThrownBy(() -> processedEvents.markProcessed(UUID.randomUUID()))
+                .isInstanceOf(org.springframework.transaction.IllegalTransactionStateException.class);
     }
 
     @Test

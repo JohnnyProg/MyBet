@@ -10,6 +10,7 @@ import pl.betstream.bet.application.port.in.RecordFundsOutcome;
 import pl.betstream.bet.application.port.out.AcceptedBets;
 import pl.betstream.bet.application.port.out.BetStatusNotifier;
 import pl.betstream.bet.application.port.out.PlacedBets;
+import pl.betstream.bet.application.port.out.ProcessedEvents;
 import pl.betstream.bet.application.port.out.Transactions;
 import pl.betstream.bet.domain.Bet;
 import pl.betstream.bet.domain.BetAlreadyDecidedException;
@@ -17,7 +18,9 @@ import pl.betstream.bet.domain.BetStatus;
 import pl.betstream.bet.domain.RejectionReason;
 
 /**
- * Applies wallet outcomes (design D10). In one transaction: load the bet, apply the decision, and
+ * Applies wallet outcomes (design D10). In one transaction: record the event in
+ * {@code processed_events} (Stage 6; an already processed event changes nothing), load the bet, apply
+ * the decision, and
  * for an actual change store the new status and, when accepted, the {@code bet.accepted} record.
  * After the commit, live clients are notified of the change. Repeats (same decision) and
  * contradictions (the opposite decision on a decided bet) change nothing and notify no one.
@@ -29,30 +32,37 @@ public class RecordFundsOutcomeService implements RecordFundsOutcome {
     private final PlacedBets bets;
     private final AcceptedBets acceptedBets;
     private final BetStatusNotifier notifier;
+    private final ProcessedEvents processedEvents;
     private final Transactions transactions;
 
     public RecordFundsOutcomeService(PlacedBets bets, AcceptedBets acceptedBets, BetStatusNotifier notifier,
-            Transactions transactions) {
+            ProcessedEvents processedEvents, Transactions transactions) {
         this.bets = Objects.requireNonNull(bets, "bets must not be null");
         this.acceptedBets = Objects.requireNonNull(acceptedBets, "acceptedBets must not be null");
         this.notifier = Objects.requireNonNull(notifier, "notifier must not be null");
+        this.processedEvents = Objects.requireNonNull(processedEvents, "processedEvents must not be null");
         this.transactions = Objects.requireNonNull(transactions, "transactions must not be null");
     }
 
     @Override
-    public void fundsReserved(UUID betId) {
-        decide(betId, Bet::accept);
+    public void fundsReserved(UUID eventId, UUID betId) {
+        decide(eventId, betId, Bet::accept);
     }
 
     @Override
-    public void fundsRejected(UUID betId, RejectionReason reason) {
+    public void fundsRejected(UUID eventId, UUID betId, RejectionReason reason) {
         Objects.requireNonNull(reason, "reason must not be null");
-        decide(betId, bet -> bet.reject(reason));
+        decide(eventId, betId, bet -> bet.reject(reason));
     }
 
-    private void decide(UUID betId, UnaryOperator<Bet> decision) {
+    private void decide(UUID eventId, UUID betId, UnaryOperator<Bet> decision) {
+        Objects.requireNonNull(eventId, "eventId must not be null");
         Objects.requireNonNull(betId, "betId must not be null");
         Optional<Bet> changed = transactions.inTransaction(() -> {
+            if (!processedEvents.markProcessed(eventId)) {
+                log.info("Ignoring wallet outcome event {} for bet {}: already processed", eventId, betId);
+                return Optional.<Bet>empty();
+            }
             Bet bet = bets.findById(betId).orElseThrow(() -> new UnknownBetException(betId));
             Bet next;
             try {

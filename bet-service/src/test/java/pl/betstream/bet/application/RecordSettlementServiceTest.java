@@ -27,12 +27,13 @@ class RecordSettlementServiceTest {
     private final InMemoryPlacedBets bets = new InMemoryPlacedBets();
     private final RecordingBetStatusNotifier notifier = new RecordingBetStatusNotifier(transactions);
     private final InMemoryLeaderboard leaderboard = new InMemoryLeaderboard(transactions);
+    private final InMemoryProcessedEvents processedEvents = new InMemoryProcessedEvents();
     private final RecordSettlementService service =
-            new RecordSettlementService(bets, notifier, leaderboard, transactions);
+            new RecordSettlementService(bets, notifier, leaderboard, processedEvents, transactions);
 
     @BeforeEach
     void registerFakes() {
-        transactions.register(bets);
+        transactions.register(bets, processedEvents);
     }
 
     private void storedAs(BetStatus status, Optional<RejectionReason> reason) {
@@ -50,7 +51,7 @@ class RecordSettlementServiceTest {
     void wonBetIsStoredNotifiedAfterCommitAndCounted() {
         storedAs(BetStatus.ACCEPTED, Optional.empty());
 
-        service.settled(BET, BetOutcome.WON, PAYOUT);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.WON, PAYOUT);
 
         assertThat(stored().status()).isEqualTo(BetStatus.WON);
         assertThat(stored().payout()).contains(PAYOUT);
@@ -70,7 +71,7 @@ class RecordSettlementServiceTest {
     void lostBetIsStoredAndNotifiedButNotCounted() {
         storedAs(BetStatus.ACCEPTED, Optional.empty());
 
-        service.settled(BET, BetOutcome.LOST, BigDecimal.ZERO);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.LOST, BigDecimal.ZERO);
 
         assertThat(stored().status()).isEqualTo(BetStatus.LOST);
         assertThat(stored().payout()).contains(new BigDecimal("0.00"));
@@ -84,9 +85,9 @@ class RecordSettlementServiceTest {
     @Test
     void repeatedWinChangesNothingNotifiesNoOneButIsOfferedToTheLeaderboardAgain() {
         storedAs(BetStatus.ACCEPTED, Optional.empty());
-        service.settled(BET, BetOutcome.WON, PAYOUT);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.WON, PAYOUT);
 
-        service.settled(BET, BetOutcome.WON, new BigDecimal("105"));
+        service.settled(UUID.randomUUID(), BET, BetOutcome.WON, new BigDecimal("105"));
 
         assertThat(bets.updates).isEqualTo(1);
         assertThat(notifier.notifications()).hasSize(1);
@@ -97,9 +98,9 @@ class RecordSettlementServiceTest {
     @Test
     void repeatedLossChangesNothing() {
         storedAs(BetStatus.ACCEPTED, Optional.empty());
-        service.settled(BET, BetOutcome.LOST, BigDecimal.ZERO);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.LOST, BigDecimal.ZERO);
 
-        service.settled(BET, BetOutcome.LOST, BigDecimal.ZERO);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.LOST, BigDecimal.ZERO);
 
         assertThat(bets.updates).isEqualTo(1);
         assertThat(notifier.notifications()).hasSize(1);
@@ -111,14 +112,14 @@ class RecordSettlementServiceTest {
         storedAs(BetStatus.ACCEPTED, Optional.empty());
         leaderboard.failure = new ServiceUnavailableException("Redis down", new RedisConnectionFailureException("x"));
 
-        assertThatThrownBy(() -> service.settled(BET, BetOutcome.WON, PAYOUT))
+        assertThatThrownBy(() -> service.settled(UUID.randomUUID(), BET, BetOutcome.WON, PAYOUT))
                 .isInstanceOf(ServiceUnavailableException.class);
         assertThat(stored().status()).as("the status was committed before Redis").isEqualTo(BetStatus.WON);
         assertThat(notifier.notifications()).hasSize(1);
         assertThat(leaderboard.scores).isEmpty();
 
         leaderboard.failure = null;
-        service.settled(BET, BetOutcome.WON, PAYOUT);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.WON, PAYOUT);
 
         assertThat(leaderboard.scores).containsEntry(USER, PAYOUT);
         assertThat(notifier.notifications()).as("the redelivery is a repeat").hasSize(1);
@@ -129,9 +130,9 @@ class RecordSettlementServiceTest {
     @Test
     void contradictingSettlementIsIgnoredAndNotCounted() {
         storedAs(BetStatus.ACCEPTED, Optional.empty());
-        service.settled(BET, BetOutcome.LOST, BigDecimal.ZERO);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.LOST, BigDecimal.ZERO);
 
-        service.settled(BET, BetOutcome.WON, PAYOUT);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.WON, PAYOUT);
 
         assertThat(stored().status()).isEqualTo(BetStatus.LOST);
         assertThat(bets.updates).isEqualTo(1);
@@ -142,9 +143,9 @@ class RecordSettlementServiceTest {
     @Test
     void winWithAnotherPayoutIsIgnoredAndNotCountedAgain() {
         storedAs(BetStatus.ACCEPTED, Optional.empty());
-        service.settled(BET, BetOutcome.WON, PAYOUT);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.WON, PAYOUT);
 
-        service.settled(BET, BetOutcome.WON, new BigDecimal("999.00"));
+        service.settled(UUID.randomUUID(), BET, BetOutcome.WON, new BigDecimal("999.00"));
 
         assertThat(stored().payout()).contains(PAYOUT);
         assertThat(leaderboard.calls).hasSize(1);
@@ -154,7 +155,7 @@ class RecordSettlementServiceTest {
     void settlementOfARejectedBetIsIgnored() {
         storedAs(BetStatus.REJECTED, Optional.of(RejectionReason.INSUFFICIENT_FUNDS));
 
-        service.settled(BET, BetOutcome.WON, PAYOUT);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.WON, PAYOUT);
 
         assertThat(stored().status()).isEqualTo(BetStatus.REJECTED);
         assertThat(bets.updates).isZero();
@@ -166,7 +167,7 @@ class RecordSettlementServiceTest {
     void settlementOfAPendingBetIsIgnored() {
         storedAs(BetStatus.PENDING, Optional.empty());
 
-        service.settled(BET, BetOutcome.LOST, BigDecimal.ZERO);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.LOST, BigDecimal.ZERO);
 
         assertThat(stored().status()).isEqualTo(BetStatus.PENDING);
         assertThat(notifier.notifications()).isEmpty();
@@ -176,7 +177,7 @@ class RecordSettlementServiceTest {
     void unknownBetIsReported() {
         UUID unknown = UUID.randomUUID();
 
-        assertThatThrownBy(() -> service.settled(unknown, BetOutcome.WON, PAYOUT))
+        assertThatThrownBy(() -> service.settled(UUID.randomUUID(), unknown, BetOutcome.WON, PAYOUT))
                 .isInstanceOfSatisfying(UnknownBetException.class, e -> assertThat(e.betId()).isEqualTo(unknown));
         assertThat(notifier.notifications()).isEmpty();
         assertThat(leaderboard.calls).isEmpty();
@@ -186,7 +187,7 @@ class RecordSettlementServiceTest {
     void payoutNotFittingTheOutcomeIsRejectedAndChangesNothing() {
         storedAs(BetStatus.ACCEPTED, Optional.empty());
 
-        assertThatThrownBy(() -> service.settled(BET, BetOutcome.LOST, BigDecimal.TEN))
+        assertThatThrownBy(() -> service.settled(UUID.randomUUID(), BET, BetOutcome.LOST, BigDecimal.TEN))
                 .isInstanceOf(IllegalArgumentException.class);
         assertThat(stored().status()).isEqualTo(BetStatus.ACCEPTED);
         assertThat(transactions.rolledBack).isEqualTo(1);
@@ -197,9 +198,49 @@ class RecordSettlementServiceTest {
         storedAs(BetStatus.ACCEPTED, Optional.empty());
         notifier.failure = new IllegalStateException("stream broken");
 
-        service.settled(BET, BetOutcome.WON, PAYOUT);
+        service.settled(UUID.randomUUID(), BET, BetOutcome.WON, PAYOUT);
 
         assertThat(stored().status()).isEqualTo(BetStatus.WON);
         assertThat(leaderboard.scores).containsEntry(USER, PAYOUT);
+    }
+
+    // --- processed_events (Stage 6) ---
+
+    @Test
+    void sameEventTwiceIsNotifiedOnceButStillHealsTheLeaderboard() {
+        storedAs(BetStatus.ACCEPTED, Optional.empty());
+        UUID event = UUID.randomUUID();
+        leaderboard.failure = new ServiceUnavailableException("Redis down", null);
+        assertThatThrownBy(() -> service.settled(event, BET, BetOutcome.WON, PAYOUT));
+        leaderboard.failure = null;
+
+        service.settled(event, BET, BetOutcome.WON, PAYOUT);
+
+        assertThat(bets.updates).isEqualTo(1);
+        assertThat(notifier.notifications()).hasSize(1);
+        assertThat(leaderboard.scores).containsEntry(USER, PAYOUT);
+        assertThat(processedEvents.contains(event)).isTrue();
+    }
+
+    @Test
+    void sameEventTwiceChangesNothingEvenIfItWouldContradict() {
+        storedAs(BetStatus.ACCEPTED, Optional.empty());
+        UUID event = UUID.randomUUID();
+        service.settled(event, BET, BetOutcome.LOST, BigDecimal.ZERO);
+
+        service.settled(event, BET, BetOutcome.LOST, BigDecimal.ZERO);
+
+        assertThat(bets.updates).isEqualTo(1);
+        assertThat(notifier.notifications()).hasSize(1);
+        assertThat(processedEvents.size()).isEqualTo(1);
+    }
+
+    @Test
+    void unknownBetIsNotRecordedAsProcessed() {
+        UUID event = UUID.randomUUID();
+
+        assertThatThrownBy(() -> service.settled(event, UUID.randomUUID(), BetOutcome.WON, PAYOUT))
+                .isInstanceOf(UnknownBetException.class);
+        assertThat(processedEvents.contains(event)).isFalse();
     }
 }

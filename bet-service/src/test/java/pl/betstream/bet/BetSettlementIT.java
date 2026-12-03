@@ -43,6 +43,7 @@ import org.springframework.context.annotation.Import;
 import org.springframework.data.redis.RedisConnectionFailureException;
 import org.springframework.data.redis.core.StringRedisTemplate;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
@@ -90,6 +91,9 @@ class BetSettlementIT {
 
     @Autowired
     private StringRedisTemplate redis;
+
+    @Autowired
+    private JdbcTemplate jdbc;
 
     @MockitoSpyBean
     private RedisLeaderboard leaderboard;
@@ -324,7 +328,7 @@ class BetSettlementIT {
     }
 
     @Test
-    void unknownBetAndMalformedPayloadAreSkippedAndTheNextEventProcessed() throws Exception {
+    void unknownBetAndMalformedPayloadAreDeadLetteredAndTheNextEventProcessed() throws Exception {
         UUID user = UUID.randomUUID();
         PlacedBet bet = acceptedBet(user);
         PlacedBet unknown = new PlacedBet(UUID.randomUUID(), user, bet.matchId());
@@ -337,6 +341,23 @@ class BetSettlementIT {
 
         awaitBetStatus(bet.betId(), "WON");
         await().atMost(TIMEOUT).until(() -> Double.valueOf(10500.0).equals(score(user)));
+        assertThat(DeadLetters.awaitKeyed(kafkaContainer.getBootstrapServers(), "bet.settled.DLT", key, TIMEOUT))
+                .isNotNull();
+    }
+
+    @Test
+    void sameBetSettledEventTwiceIsAppliedOnce() throws Exception {
+        UUID user = UUID.randomUUID();
+        PlacedBet bet = acceptedBet(user);
+        BetSettledEvent event = settled(bet, BetOutcome.WON, "105.00");
+
+        publish(event);
+        awaitBetStatus(bet.betId(), "WON");
+        awaitConsumed(publish(event));
+
+        assertThat(score(user)).isEqualTo(10500.0);
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM processed_events WHERE event_id = ?", Integer.class,
+                event.eventId())).isEqualTo(1);
     }
 
     @Test

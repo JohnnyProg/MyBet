@@ -2,7 +2,7 @@ package pl.betstream.bet.application;
 
 import java.util.UUID;
 
-/** A wallet outcome names a bet bet-service does not know; the message is logged and skipped. */
+/** An event names a bet bet-service does not know; the message goes to its dead-letter topic at once. */
 public class UnknownBetException extends RuntimeException {
 
     private final UUID betId;
