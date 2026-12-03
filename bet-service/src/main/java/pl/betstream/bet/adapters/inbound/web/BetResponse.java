@@ -23,7 +23,7 @@ public record BetResponse(
         @JsonInclude(JsonInclude.Include.NON_NULL) String rejectionReason,
         Instant createdAt) {
 
-    static BetResponse from(Bet bet) {
+    public static BetResponse from(Bet bet) {
         return new BetResponse(bet.id(), bet.userId(), bet.matchId(), bet.selection().code(), bet.stake(),
                 bet.odds(), bet.status().name(), bet.rejectionReason().map(Enum::name).orElse(null), bet.createdAt());
     }

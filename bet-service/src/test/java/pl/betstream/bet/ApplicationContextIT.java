@@ -95,7 +95,13 @@ class ApplicationContextIT {
                 .andExpect(jsonPath("$.paths['/bets/{id}'].get.responses['400']").exists())
                 .andExpect(jsonPath("$.paths['/bets/{id}'].get.responses['404']").exists())
                 .andExpect(jsonPath("$.paths['/users/{id}/bets'].get.responses['200']").exists())
-                .andExpect(jsonPath("$.paths['/users/{id}/bets'].get.responses['400']").exists());
+                .andExpect(jsonPath("$.paths['/users/{id}/bets'].get.responses['400']").exists())
+                .andExpect(jsonPath("$.paths['/bets/stream'].get.responses['200'].content['text/event-stream']")
+                        .exists())
+                .andExpect(jsonPath("$.paths['/bets/stream'].get.responses['400']").exists())
+                .andExpect(jsonPath("$.paths['/bets/stream'].get.parameters[0].name").value("userId"))
+                .andExpect(jsonPath("$.paths['/bets/stream'].get.parameters[0].in").value("query"))
+                .andExpect(jsonPath("$.paths['/bets/stream'].get.parameters[0].required").value(false));
     }
 
     @Test

@@ -3,9 +3,11 @@
 Event-driven sports betting system: Java 21, Spring Boot 3, Kafka, PostgreSQL, Redis.
 The full blueprint and the build roadmap are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-**Status:** stage 2. `odds-feed` simulates matches and live odds and publishes them to Kafka;
-`bet-service` keeps a match catalog in PostgreSQL and the latest odds in Redis and serves both over
-REST. `wallet-service` and `settlement-service` are still skeletons.
+**Status:** stage 4. `odds-feed` simulates matches and live odds and publishes them to Kafka;
+`bet-service` keeps a match catalog and the latest odds, takes bets and streams their status live;
+`wallet-service` holds user balances and reserves each bet's stake. The two settle every bet through
+a choreography saga on Kafka (`bet.placed` → `wallet.funds-*` → `bet.accepted`).
+`settlement-service` is still a skeleton.
 
 ## Prerequisites
 
@@ -65,8 +67,8 @@ finds it through `/var/run/docker.sock`.
 
 ## Run a service locally
 
-`odds-feed` and `bet-service` connect to the local stack with its default settings, so start it
-first. `wallet-service` and `settlement-service` need nothing.
+`odds-feed`, `bet-service` and `wallet-service` connect to the local stack with its default
+settings, so start it first. `settlement-service` needs nothing.
 
 ```bash
 docker compose up -d --wait
@@ -131,10 +133,14 @@ type), and publishes again once Kafka is back.
 |---|---|---|---|---|
 | `match.events` | `MatchEvent`: `CREATED` / `STARTED` / `FINISHED`, teams, kickoff, result | `matchId` | odds-feed | `bet-service` |
 | `odds.updated` | `OddsUpdatedEvent`: market `1X2`, prices of `1` / `X` / `2`, version | `matchId` | odds-feed | `bet-service` |
-| `bet.placed` | `BetPlacedEvent`: bet, user, match, selection, stake, odds | `betId` | bet-service (outbox relay) | – (wallet-service from Stage 4) |
+| `bet.placed` | `BetPlacedEvent`: bet, user, match, selection, stake, odds | `betId` | bet-service (outbox relay) | `wallet-service` |
+| `wallet.funds-reserved` | `WalletFundsReservedEvent`: bet, user, amount reserved | `betId` | wallet-service (outbox relay) | `bet-service` |
+| `wallet.funds-rejected` | `WalletFundsRejectedEvent`: bet, user, amount, `reason` (`INSUFFICIENT_FUNDS` / `WALLET_NOT_FOUND`) | `betId` | wallet-service (outbox relay) | `bet-service` |
+| `bet.accepted` | `BetAcceptedEvent`: bet, user, match, selection, stake, odds | `matchId` | bet-service (outbox relay) | – (settlement-service from Stage 5) |
 
-odds-feed creates `match.events` and `odds.updated`, and bet-service creates `bet.placed` (3 partitions
-each), on startup if they are missing; the broker never creates topics automatically. Payloads are plain JSON without type headers. Watch them in Kafka UI
+odds-feed creates `match.events` and `odds.updated`, bet-service creates `bet.placed` and
+`bet.accepted`, and wallet-service creates the two `wallet.funds-*` topics (3 partitions each), on
+startup if they are missing; a consumer started before the producer waits for its topics; the broker never creates topics automatically. Payloads are plain JSON without type headers. Watch them in Kafka UI
 at <http://localhost:8080> (*Topics* → topic → *Messages*). bet-service reads both topics from the
 earliest offset on its first start. An unreadable event is logged with topic, partition and offset
 and skipped.
@@ -229,7 +235,7 @@ client can fix the request and send it again with the same key.
 
 | Endpoint | Responses |
 |---|---|
-| `GET /bets/{id}` | `200`: the bet; `404` if unknown; `400` if `{id}` is not a UUID |
+| `GET /bets/{id}` | `200`: the bet with its `status` (`PENDING`, `ACCEPTED`, `REJECTED`) and, when rejected, `rejectionReason`; `404` if unknown; `400` if `{id}` is not a UUID |
 | `GET /users/{id}/bets` | `200`: the user's bets, newest first; `[]` if none; `400` if `{id}` is not a UUID |
 
 ```bash
@@ -283,11 +289,132 @@ docker compose exec redis redis-cli --scan --pattern 'rl:*'   # rl:bets:{userId}
 | `betstream.outbox.poll-interval` | `500ms` | pause between relay runs |
 | `betstream.outbox.batch-size` | `100` | records published per run |
 | `betstream.outbox.send-timeout` | `5s` | how long one send waits for Kafka's acknowledgement |
+| `betstream.stream.timeout` | `30m` | how long one `GET /bets/stream` connection stays open |
+| `betstream.stream.heartbeat` | `15s` | interval of `:keep-alive` comments on the stream |
+| `betstream.stream.queue-size` | `1000` | status events waiting to be sent; on overflow new ones are dropped and logged |
 
 ```bash
 java -jar bet-service/target/bet-service-0.1.0-SNAPSHOT.jar --betstream.bets.rate-limit.per-second=20
 BETSTREAM_OUTBOX_ENABLED=false java -jar bet-service/target/bet-service-0.1.0-SNAPSHOT.jar
 ```
+
+## Wallets and bet acceptance
+
+A placed bet is `PENDING` until wallet-service has tried to reserve its stake. Run all three
+services against the stack, each in its own terminal:
+
+```bash
+docker compose up -d --wait
+./mvnw -pl odds-feed -am spring-boot:run        # port 8081
+./mvnw -pl bet-service -am spring-boot:run      # port 8082
+./mvnw -pl wallet-service -am spring-boot:run   # port 8083
+```
+
+### wallet-service API
+
+| Endpoint | Responses |
+|---|---|
+| `POST /wallets/{userId}/deposits` | `201`: deposit credited (the first deposit opens the wallet), header `Location: /wallets/{userId}`; `400` invalid header or amount; `409` same key still in progress, or a concurrent change of the same wallet (retry with the same key); `422` key reused for another user or amount; `503` Redis is down |
+| `GET /wallets/{userId}` | `200`: `available` and `reserved`; `404` if the user never deposited; `400` if `{userId}` is not a UUID |
+
+A deposit needs an `Idempotency-Key` header (at most 100 characters) and an `amount` greater than 0
+with at most 2 decimals, up to `1000000.00`. Repeating a request with the same key returns the
+first result and credits nothing.
+
+```bash
+curl -si localhost:8083/wallets/2e4f6a8c-1b3d-4e5f-9a7b-8c6d4e2f0a1b/deposits \
+  -H 'Content-Type: application/json' \
+  -H 'Idempotency-Key: 5d0c2b7e-8a41-4f3e-9b6d-1c2e3f4a5b6c' \
+  -d '{"amount":100}'
+# HTTP/1.1 201
+# Location: /wallets/2e4f6a8c-1b3d-4e5f-9a7b-8c6d4e2f0a1b
+# {"depositId":"4ceb7ab2-…","userId":"2e4f6a8c-…","amount":100.00,"createdAt":"2026-12-03T11:30:59.438074Z"}
+curl -s localhost:8083/wallets/2e4f6a8c-1b3d-4e5f-9a7b-8c6d4e2f0a1b
+# {"userId":"2e4f6a8c-1b3d-4e5f-9a7b-8c6d4e2f0a1b","available":100.00,"reserved":0.00}
+```
+
+### Following a bet
+
+Place a bet as in [Placing bets](#placing-bets), then read it again. Within a second or two it is
+`ACCEPTED` (the stake moved from `available` to `reserved`) or `REJECTED` with the reason:
+
+```bash
+curl -s localhost:8082/bets/<betId>
+# {"id":"323d6c46-…","stake":30.00,"odds":1.96,"status":"ACCEPTED",…}
+# {"id":"e7931824-…","stake":500.00,"odds":1.96,"status":"REJECTED","rejectionReason":"INSUFFICIENT_FUNDS",…}
+# {"id":"c6db0545-…","stake":10.00,"odds":1.96,"status":"REJECTED","rejectionReason":"WALLET_NOT_FOUND",…}
+curl -s localhost:8083/wallets/2e4f6a8c-1b3d-4e5f-9a7b-8c6d4e2f0a1b
+# {"userId":"2e4f6a8c-1b3d-4e5f-9a7b-8c6d4e2f0a1b","available":70.00,"reserved":30.00}
+```
+
+`GET /bets/stream` pushes the same changes live as Server-Sent Events, so there is no need to poll.
+Each event is named `bet-status`, its id is the bet id and its data is the bet as in `GET /bets/{id}`.
+`?userId=` narrows the stream to one user; without it, every bet is sent. Only changes after
+connecting are sent, and a repeated wallet outcome sends nothing. Keep it open in another terminal
+while placing bets:
+
+```bash
+curl -N 'localhost:8082/bets/stream?userId=2e4f6a8c-1b3d-4e5f-9a7b-8c6d4e2f0a1b'
+# :connected
+#
+# event:bet-status
+# id:323d6c46-a2c0-3a53-b1a6-6d9de529e811
+# data:{"id":"323d6c46-…","stake":30.00,"odds":1.96,"status":"PENDING",…}
+#
+# event:bet-status
+# id:323d6c46-a2c0-3a53-b1a6-6d9de529e811
+# data:{"id":"323d6c46-…","stake":30.00,"odds":1.96,"status":"ACCEPTED",…}
+#
+# :keep-alive
+```
+
+The stream closes after 30 minutes (`EventSource` clients in a browser reconnect on their own) and
+sends a `:keep-alive` comment every 15 seconds. A slow or vanished client never delays or fails a bet.
+Each bet-service instance streams only the changes it handles itself.
+
+### The saga behind the scenes
+
+wallet-service consumes `bet.placed` (group `wallet-service`) and, in one `wallet_db` transaction,
+moves the stake from `available` to `reserved`, appends a `RESERVE` row to the ledger `transactions`
+and stores its answer in its own outbox. Its relay publishes the answer to `wallet.funds-reserved` or
+`wallet.funds-rejected`. bet-service consumes both and, in one `bet_db` transaction, changes the
+bet's status and, for an accepted bet, writes `bet.accepted` to its outbox.
+
+```bash
+docker compose exec postgres psql -U wallet -d wallet_db -c 'SELECT user_id, available, reserved, version FROM wallets'
+docker compose exec postgres psql -U wallet -d wallet_db -c 'SELECT type, amount, bet_id, created_at FROM transactions ORDER BY created_at'
+docker compose exec postgres psql -U wallet -d wallet_db -c 'SELECT topic, message_key, status FROM outbox ORDER BY created_at DESC LIMIT 5'
+docker compose exec postgres psql -U bet -d bet_db -c 'SELECT id, status, rejection_reason FROM bets ORDER BY created_at DESC LIMIT 5'
+docker compose exec kafka /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server localhost:9092 \
+  --topic bet.accepted --from-beginning --property print.key=true --timeout-ms 5000   # key = matchId
+```
+
+The ledger is append-only: a database trigger refuses `UPDATE` and `DELETE` on `transactions`, and a
+unique index allows one `RESERVE` row per bet. In Kafka UI (<http://localhost:8080>) the new topics
+are `wallet.funds-reserved`, `wallet.funds-rejected` and `bet.accepted`. Bets placed before
+wallet-service first ran are still processed: it reads `bet.placed` from the earliest offset, so
+they become `ACCEPTED` or (usually, as nobody had a wallet yet) `REJECTED` with `WALLET_NOT_FOUND`.
+
+If Kafka is down, bets are still taken and stay `PENDING`; once Kafka is back the saga completes
+without restarting any service. Try it with `docker compose stop kafka`, place a bet, then
+`docker compose start kafka` and watch the bet become `ACCEPTED`.
+
+wallet-service's idempotency keys are in Redis under `idem:wallet:`:
+
+```bash
+docker compose exec redis redis-cli --scan --pattern 'idem:wallet:*'
+```
+
+### wallet-service settings
+
+| Property | Default | Meaning |
+|---|---|---|
+| `betstream.wallet.idempotency.ttl` | `24h` | how long a deposit is replayed for its key |
+| `betstream.wallet.idempotency.in-progress-ttl` | `30s` | how long a running deposit holds its key |
+| `betstream.outbox.enabled` | `true` | run the outbox relay |
+| `betstream.outbox.poll-interval` | `500ms` | pause between relay runs |
+| `betstream.outbox.batch-size` | `100` | records published per run |
+| `betstream.outbox.send-timeout` | `5s` | how long one send waits for Kafka's acknowledgement |
 
 ## Design decisions
 
@@ -307,6 +434,25 @@ BETSTREAM_OUTBOX_ENABLED=false java -jar bet-service/target/bet-service-0.1.0-SN
   `bet:` + key). If Redis loses a key (expired claim after a crash, Redis restarted without
   persistence), a retry still cannot create a second bet: its insert hits the primary key of
   `bets`, and bet-service replays the stored bet instead.
+- **Choreography saga for bet acceptance.** bet-service and wallet-service never call each other:
+  each reacts to the other's events (`bet.placed` → `wallet.funds-reserved`/`-rejected` →
+  `bet.accepted`), and each step writes its state change and its next event in one local
+  transaction (outbox). There is no distributed transaction and no orchestrator; a bet is `PENDING`
+  until the wallet has answered, and a service that is down simply catches up from Kafka. A bet
+  leaves `PENDING` only once: a repeated outcome changes nothing and a contradicting one is logged
+  and ignored.
+- **Append-only ledger.** Every balance change is a row in `wallet_db.transactions` (`DEPOSIT`,
+  `RESERVE`) written in the same transaction as the balance itself, which carries a `version` for
+  optimistic locking. Rows are never updated or deleted (a trigger enforces it), so the balance can
+  always be explained, and the unique index on `RESERVE` per bet makes a redelivered `bet.placed`
+  reserve nothing twice.
+- **`processed_events` deferred to Stage 6, with a known gap.** Consumers are idempotent through their
+  own state (the ledger index, a bet leaving `PENDING` once), not yet through a table of processed
+  event ids. Gap: if `bet.placed` of a bet that was rejected for insufficient funds is redelivered
+  (a crash or rebalance between processing and the offset commit) after the user has deposited, the
+  wallet reserves the stake of a bet that bet-service already `REJECTED`, and that money stays
+  reserved. bet-service logs the contradicting outcome with the bet id, so it can be traced. Stage 6
+  adds `processed_events` and closes the gap.
 
 ## Local infrastructure
 

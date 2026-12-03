@@ -66,3 +66,10 @@ betstream:
     batch-size: 100
     # How long one send may wait for Kafka's acknowledgement before the run stops.
     send-timeout: 5s
+  stream:
+    # How long one GET /bets/stream connection stays open (EventSource clients reconnect on their own).
+    timeout: 30m
+    # Interval of keep-alive comments on idle streams.
+    heartbeat: 15s
+    # Most status events waiting to be sent; on overflow new events are dropped and logged.
+    queue-size: 1000

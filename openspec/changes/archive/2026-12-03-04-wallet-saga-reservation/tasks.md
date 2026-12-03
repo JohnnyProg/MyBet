@@ -43,19 +43,19 @@
 
 ## 7. bet-service: live status stream (SSE)
 
-- [ ] 7.1 Add `SseBetStatusBroadcaster` (implements `BetStatusNotifier`, replaces the no-op; bounded single-thread dispatch, user filter, removal on completion/timeout/error, heartbeat) and `betstream.stream.*` properties (design D11); verify unit tests cover filtering, removal of a failing emitter, dropping on queue overflow without throwing, and heartbeat comments
-- [ ] 7.2 Add `BetStreamController` `GET /bets/stream` with optional `userId` and OpenAPI annotations; verify `@WebMvcTest` covers `text/event-stream`, 400 for a bad `userId`, and `ApplicationContextIT` shows `/v3/api-docs` lists the endpoint with its parameter
+- [x] 7.1 Add `SseBetStatusBroadcaster` (implements `BetStatusNotifier`, replaces the no-op; bounded single-thread dispatch, user filter, removal on completion/timeout/error, heartbeat) and `betstream.stream.*` properties (design D11); verify unit tests cover filtering, removal of a failing emitter, dropping on queue overflow without throwing, and heartbeat comments
+- [x] 7.2 Add `BetStreamController` `GET /bets/stream` with optional `userId` and OpenAPI annotations; verify `@WebMvcTest` covers `text/event-stream`, 400 for a bad `userId`, and `ApplicationContextIT` shows `/v3/api-docs` lists the endpoint with its parameter
 
 ## 8. bet-service: saga integration test
 
-- [ ] 8.1 Add `BetSagaIT` (test acts as wallet-service on Kafka, design D12): accepted path with `bet.accepted` keyed by `matchId` and outbox row `SENT`; rejected path with reason and no `bet.accepted`; duplicate and contradicting outcomes; outbox failure leaves the bet `PENDING`; verify each scenario of `specs/bet-acceptance` passes
-- [ ] 8.2 Add SSE checks to `BetSagaIT`: a `java.net.http` client on `/bets/stream?userId=U` receives `PENDING` then `ACCEPTED` for U's bet, nothing for another user's bet, and nothing for a duplicate outcome; verify `./mvnw -pl bet-service -am verify` passes
+- [x] 8.1 Add `BetSagaIT` (test acts as wallet-service on Kafka, design D12): accepted path with `bet.accepted` keyed by `matchId` and outbox row `SENT`; rejected path with reason and no `bet.accepted`; duplicate and contradicting outcomes; outbox failure leaves the bet `PENDING`; verify each scenario of `specs/bet-acceptance` passes
+- [x] 8.2 Add SSE checks to `BetSagaIT`: a `java.net.http` client on `/bets/stream?userId=U` receives `PENDING` then `ACCEPTED` for U's bet, nothing for another user's bet, and nothing for a duplicate outcome; verify `./mvnw -pl bet-service -am verify` passes
 
 ## 9. Full-system check and documentation
 
-- [ ] 9.1 Update `README.md`: running wallet-service; depositing and reading a wallet with `curl`; following a bet from `PENDING` to `ACCEPTED`/`REJECTED` via `GET /bets/{id}` and `curl -N /bets/stream`; inspecting `wallets`/`transactions`/`outbox` in `wallet_db` and the new topics in Kafka UI; the new `betstream.*` settings; "Design decisions" entries for the choreography saga, the append-only ledger, the deferred `processed_events` and its known gap; verify every new command runs as written
-- [ ] 9.2 Run odds-feed, bet-service and wallet-service against the Compose stack: deposit 100, place a bet of 30 → `ACCEPTED`, wallet 70/30, `bet.accepted` in Kafka UI keyed by `matchId`; place a bet of 500 → `REJECTED` with `INSUFFICIENT_FUNDS`; a bet for a user without a wallet → `REJECTED` with `WALLET_NOT_FOUND`; both transitions seen on `curl -N /bets/stream`; with `docker compose stop kafka` a new bet stays `PENDING` and completes after `docker compose start kafka` without restarts
-- [ ] 9.3 Verify the whole build: `./scripts/verify.sh` exits 0 with unit and integration tests of all modules passing
+- [x] 9.1 Update `README.md`: running wallet-service; depositing and reading a wallet with `curl`; following a bet from `PENDING` to `ACCEPTED`/`REJECTED` via `GET /bets/{id}` and `curl -N /bets/stream`; inspecting `wallets`/`transactions`/`outbox` in `wallet_db` and the new topics in Kafka UI; the new `betstream.*` settings; "Design decisions" entries for the choreography saga, the append-only ledger, the deferred `processed_events` and its known gap; verify every new command runs as written
+- [x] 9.2 Run odds-feed, bet-service and wallet-service against the Compose stack: deposit 100, place a bet of 30 → `ACCEPTED`, wallet 70/30, `bet.accepted` in Kafka UI keyed by `matchId`; place a bet of 500 → `REJECTED` with `INSUFFICIENT_FUNDS`; a bet for a user without a wallet → `REJECTED` with `WALLET_NOT_FOUND`; both transitions seen on `curl -N /bets/stream`; with `docker compose stop kafka` a new bet stays `PENDING` and completes after `docker compose start kafka` without restarts
+- [x] 9.3 Verify the whole build: `./scripts/verify.sh` exits 0 with unit and integration tests of all modules passing
 
 ## Workflow follow-up
 
