@@ -1,6 +1,42 @@
 spring:
   application:
     name: wallet-service
+  # wallet_db on the local Compose stack; override with SPRING_DATASOURCE_URL / _USERNAME / _PASSWORD.
+  datasource:
+    url: jdbc:postgresql://localhost:5432/wallet_db
+    username: wallet
+    password: wallet
+  # Redis on the local Compose stack; override with SPRING_DATA_REDIS_HOST / _PORT.
+  data:
+    redis:
+      host: localhost
+      port: 6379
+  kafka:
+    # The local Compose stack; override with SPRING_KAFKA_BOOTSTRAP_SERVERS.
+    bootstrap-servers: localhost:9092
+    consumer:
+      group-id: wallet-service
+      # First start: read bet.placed from the earliest retained event.
+      auto-offset-reset: earliest
+      # Payloads are read by EventJson (common-events) in the listeners.
+      key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+      value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
+    listener:
+      # One thread per partition (bet.placed has 3).
+      concurrency: 3
+  mvc:
+    # Errors as RFC 9457 problem details (application/problem+json).
+    problemdetails:
+      enabled: true
+  jpa:
+    # Flyway owns the schema (db/migration); Hibernate only checks the entities match it.
+    hibernate:
+      ddl-auto: validate
+    open-in-view: false
+    properties:
+      hibernate:
+        jdbc:
+          time_zone: UTC
 
 server:
   port: 8083
@@ -10,3 +46,11 @@ management:
     web:
       exposure:
         include: health
+
+betstream:
+  wallet:
+    idempotency:
+      # How long the result of a deposit is replayed for its Idempotency-Key.
+      ttl: 24h
+      # How long a deposit in progress holds its key (a crashed request releases it after this).
+      in-progress-ttl: 30s

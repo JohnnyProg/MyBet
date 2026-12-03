@@ -1,0 +1,55 @@
+package pl.betstream.wallet.application;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.UUID;
+import pl.betstream.wallet.application.port.out.Ledger;
+import pl.betstream.wallet.application.port.out.LedgerEntryAlreadyExistsException;
+import pl.betstream.wallet.domain.LedgerEntry;
+import pl.betstream.wallet.domain.LedgerEntryType;
+
+/** Same semantics as the JPA adapter, including one reservation per bet. */
+class InMemoryLedger implements Ledger, InMemoryTransactions.Participant {
+
+    private Map<UUID, LedgerEntry> entries = new LinkedHashMap<>();
+
+    @Override
+    public void append(LedgerEntry entry) {
+        if (entries.containsKey(entry.id())) {
+            throw new LedgerEntryAlreadyExistsException(entry.id(), null);
+        }
+        if (entry.type() == LedgerEntryType.RESERVE && hasReservation(entry.betId().orElseThrow())) {
+            throw new IllegalStateException("stake of bet " + entry.betId().orElseThrow() + " already reserved");
+        }
+        entries.put(entry.id(), entry);
+    }
+
+    @Override
+    public boolean hasReservation(UUID betId) {
+        return entries.values().stream()
+                .anyMatch(e -> e.type() == LedgerEntryType.RESERVE && e.betId().equals(Optional.of(betId)));
+    }
+
+    @Override
+    public Optional<LedgerEntry> findById(UUID entryId) {
+        return Optional.ofNullable(entries.get(entryId));
+    }
+
+    List<LedgerEntry> entries() {
+        return new ArrayList<>(entries.values());
+    }
+
+    @Override
+    public Object snapshot() {
+        return new LinkedHashMap<>(entries);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public void restore(Object snapshot) {
+        entries = new LinkedHashMap<>((Map<UUID, LedgerEntry>) snapshot);
+    }
+}

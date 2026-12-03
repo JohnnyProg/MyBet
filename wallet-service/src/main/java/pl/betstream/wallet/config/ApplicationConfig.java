@@ -1,0 +1,39 @@
+package pl.betstream.wallet.config;
+
+import java.time.Clock;
+import java.time.Duration;
+import org.springframework.boot.context.properties.EnableConfigurationProperties;
+import org.springframework.context.annotation.Bean;
+import org.springframework.context.annotation.Configuration;
+import pl.betstream.wallet.application.DepositService;
+import pl.betstream.wallet.application.GetWalletService;
+import pl.betstream.wallet.application.port.out.IdempotencyStore;
+import pl.betstream.wallet.application.port.out.Ledger;
+import pl.betstream.wallet.application.port.out.Transactions;
+import pl.betstream.wallet.application.port.out.Wallets;
+
+/** Wires the use cases (plain Java) to their ports' adapters. */
+@Configuration
+@EnableConfigurationProperties(WalletProperties.class)
+public class ApplicationConfig {
+
+    /**
+     * UTC, ticking in whole microseconds: PostgreSQL stores timestamps with microsecond precision,
+     * so a deposit's {@code createdAt} reads back from the ledger exactly as it was answered.
+     */
+    @Bean
+    Clock clock() {
+        return Clock.tick(Clock.systemUTC(), Duration.ofNanos(1_000));
+    }
+
+    @Bean
+    DepositService depositService(IdempotencyStore idempotency, Wallets wallets, Ledger ledger,
+            Transactions transactions, Clock clock) {
+        return new DepositService(idempotency, wallets, ledger, transactions, clock);
+    }
+
+    @Bean
+    GetWalletService getWalletService(Wallets wallets) {
+        return new GetWalletService(wallets);
+    }
+}
