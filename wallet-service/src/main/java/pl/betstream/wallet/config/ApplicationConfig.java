@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Configuration;
 import pl.betstream.wallet.application.DepositService;
 import pl.betstream.wallet.application.GetWalletService;
 import pl.betstream.wallet.application.ReserveFundsService;
+import pl.betstream.wallet.application.SettleFundsService;
 import pl.betstream.wallet.application.port.out.FundsOutcomes;
 import pl.betstream.wallet.application.port.out.IdempotencyStore;
 import pl.betstream.wallet.application.port.out.Ledger;
@@ -43,5 +44,10 @@ public class ApplicationConfig {
     ReserveFundsService reserveFundsService(Wallets wallets, Ledger ledger, FundsOutcomes outcomes,
             Transactions transactions, Clock clock) {
         return new ReserveFundsService(wallets, ledger, outcomes, transactions, clock);
+    }
+
+    @Bean
+    SettleFundsService settleFundsService(Wallets wallets, Ledger ledger, Transactions transactions, Clock clock) {
+        return new SettleFundsService(wallets, ledger, transactions, clock);
     }
 }

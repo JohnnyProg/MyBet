@@ -115,6 +115,50 @@ class WalletPersistenceIT {
     }
 
     @Test
+    void flywayAppliedV2() {
+        assertThat(jdbc.queryForObject(
+                "SELECT count(*) FROM flyway_schema_history WHERE version = '2' AND success", Integer.class))
+                .isEqualTo(1);
+        assertThat(jdbc.queryForObject("SELECT to_regclass('public.transactions_one_settlement_per_bet')::text",
+                String.class)).isEqualTo("transactions_one_settlement_per_bet");
+    }
+
+    @Test
+    void settlementRowsAreAccepted() {
+        UUID wallet = insertWallet("0", "0");
+        insertLedgerRow(wallet, "PAYOUT", UUID.randomUUID());
+        insertLedgerRow(wallet, "SETTLEMENT_LOSS", UUID.randomUUID());
+
+        assertThat(count("transactions")).isEqualTo(2);
+    }
+
+    @Test
+    void settlementRowsWithoutBetIdAreRejected() {
+        UUID wallet = insertWallet("0", "0");
+
+        assertThatThrownBy(() -> insertLedgerRow(wallet, "PAYOUT", null))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("bet_id_iff_bet_type");
+        assertThatThrownBy(() -> insertLedgerRow(wallet, "SETTLEMENT_LOSS", null))
+                .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("bet_id_iff_bet_type");
+    }
+
+    @Test
+    void secondSettlementForOneBetIsRejected() {
+        UUID wallet = insertWallet("0", "0");
+        UUID bet = UUID.randomUUID();
+        insertLedgerRow(wallet, "RESERVE", bet);
+        insertLedgerRow(wallet, "PAYOUT", bet);
+
+        for (String type : new String[] {"PAYOUT", "SETTLEMENT_LOSS"}) {
+            assertThatThrownBy(() -> insertLedgerRow(wallet, type, bet))
+                    .as(type)
+                    .isInstanceOf(DataIntegrityViolationException.class)
+                    .hasMessageContaining("transactions_one_settlement_per_bet");
+        }
+        assertThat(count("transactions")).isEqualTo(2);
+    }
+
+    @Test
     void validRowsAreAccepted() {
         UUID wallet = insertWallet("0", "0");
         insertLedgerRow(wallet, "DEPOSIT", null);
@@ -172,7 +216,7 @@ class WalletPersistenceIT {
     void unknownLedgerTypeIsRejected() {
         UUID wallet = insertWallet("0", "0");
 
-        assertThatThrownBy(() -> insertLedgerRow(wallet, "PAYOUT", UUID.randomUUID()))
+        assertThatThrownBy(() -> insertLedgerRow(wallet, "REFUND", UUID.randomUUID()))
                 .isInstanceOf(DataIntegrityViolationException.class).hasMessageContaining("transactions_type_check");
     }
 
@@ -273,6 +317,29 @@ class WalletPersistenceIT {
 
         assertThat(ledger.hasReservation(bet)).isTrue();
         assertThat(ledger.hasReservation(UUID.randomUUID())).isFalse();
+    }
+
+    @Test
+    void reservationAndSettlementAreFoundByBet() {
+        UUID user = UUID.randomUUID();
+        UUID bet = UUID.randomUUID();
+        UUID otherBet = UUID.randomUUID();
+        wallets.openIfMissing(user, NOW);
+        LedgerEntry reservation = LedgerEntry.reservation(UUID.randomUUID(), user, bet, new BigDecimal("30"), NOW);
+        ledger.append(reservation);
+        ledger.append(LedgerEntry.reservation(UUID.randomUUID(), user, otherBet, BigDecimal.TEN, NOW));
+
+        assertThat(ledger.findReservation(bet)).contains(reservation);
+        assertThat(ledger.findReservation(UUID.randomUUID())).isEmpty();
+        assertThat(ledger.hasSettlement(bet)).isFalse();
+
+        ledger.append(LedgerEntry.payout(UUID.randomUUID(), user, bet, new BigDecimal("63"), NOW));
+        ledger.append(LedgerEntry.settlementLoss(UUID.randomUUID(), user, otherBet, BigDecimal.TEN, NOW));
+
+        assertThat(ledger.hasSettlement(bet)).isTrue();
+        assertThat(ledger.hasSettlement(otherBet)).isTrue();
+        assertThat(ledger.hasSettlement(UUID.randomUUID())).isFalse();
+        assertThat(ledger.findReservation(bet)).contains(reservation);
     }
 
     @Test

@@ -4,6 +4,7 @@ import jakarta.persistence.EntityExistsException;
 import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.PersistenceException;
+import java.util.EnumSet;
 import java.util.Optional;
 import java.util.UUID;
 import org.hibernate.exception.ConstraintViolationException;
@@ -54,6 +55,19 @@ public class JpaLedger implements Ledger {
     @Transactional(readOnly = true)
     public boolean hasReservation(UUID betId) {
         return entries.existsByBetIdAndType(betId, LedgerEntryType.RESERVE);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public Optional<LedgerEntry> findReservation(UUID betId) {
+        return entries.findByBetIdAndType(betId, LedgerEntryType.RESERVE).map(LedgerEntryEntity::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public boolean hasSettlement(UUID betId) {
+        return entries.existsByBetIdAndTypeIn(betId,
+                EnumSet.of(LedgerEntryType.PAYOUT, LedgerEntryType.SETTLEMENT_LOSS));
     }
 
     @Override

@@ -8,11 +8,13 @@ import org.springframework.kafka.listener.CommonErrorHandler;
 import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.util.backoff.FixedBackOff;
 import pl.betstream.events.EventSerializationException;
+import pl.betstream.wallet.application.NoReservationException;
 
 /**
- * Error handling for the {@code bet.placed} listener, the same as bet-service's (Stage 4 design
+ * Error handling for the {@code bet.placed} and {@code bet.settled} listeners, the same as bet-service's (Stage 4 design
  * D6): a failing record is retried twice, one second apart, then logged with topic, partition and
- * offset and skipped, so it never blocks the partition. Unreadable or invalid payloads are skipped at once, as retrying cannot fix them.
+ * offset and skipped, so it never blocks the partition. Unreadable or invalid payloads, and
+ * settlements of bets without a reservation, are skipped at once, as retrying cannot fix them.
  * Stage 6 replaces "log and skip" with a dead-letter topic.
  */
 @Configuration
@@ -29,7 +31,8 @@ public class KafkaConsumerConfig {
                 (record, exception) -> log.error("Skipping record {}-{}@{} (key {}): {}", record.topic(),
                         record.partition(), record.offset(), record.key(), rootCause(exception).toString()),
                 new FixedBackOff(RETRY_INTERVAL_MS, MAX_RETRIES));
-        handler.addNotRetryableExceptions(EventSerializationException.class, IllegalArgumentException.class);
+        handler.addNotRetryableExceptions(EventSerializationException.class, IllegalArgumentException.class,
+                NoReservationException.class);
         return handler;
     }
 

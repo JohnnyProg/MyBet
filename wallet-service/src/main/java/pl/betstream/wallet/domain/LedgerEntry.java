@@ -8,8 +8,8 @@ import java.util.UUID;
 
 /**
  * One entry of a wallet's append-only ledger: every balance change is recorded by exactly one
- * entry. A {@link LedgerEntryType#RESERVE} entry names the bet whose stake it reserved; a
- * {@link LedgerEntryType#DEPOSIT} entry has no bet. {@code amount} is greater than 0, scale 2.
+ * entry. Every entry except a {@link LedgerEntryType#DEPOSIT} names the bet it belongs to.
+ * {@code amount} is greater than 0, scale 2.
  */
 public record LedgerEntry(
         UUID id,
@@ -26,10 +26,10 @@ public record LedgerEntry(
         amount = Money.requireAmount("amount", amount);
         Objects.requireNonNull(betId, "betId must not be null");
         Objects.requireNonNull(createdAt, "createdAt must not be null");
-        if ((type == LedgerEntryType.RESERVE) != betId.isPresent()) {
+        if ((type != LedgerEntryType.DEPOSIT) != betId.isPresent()) {
             throw new IllegalArgumentException(
-                    "betId must be present exactly for " + LedgerEntryType.RESERVE + " entries, but " + type
-                            + " entry had " + betId.map(UUID::toString).orElse("none"));
+                    "betId must be present exactly for entries other than " + LedgerEntryType.DEPOSIT + ", but "
+                            + type + " entry had " + betId.map(UUID::toString).orElse("none"));
         }
     }
 
@@ -43,5 +43,17 @@ public record LedgerEntry(
     public static LedgerEntry reservation(UUID id, UUID userId, UUID betId, BigDecimal amount, Instant now) {
         Objects.requireNonNull(betId, "betId must not be null");
         return new LedgerEntry(id, userId, LedgerEntryType.RESERVE, amount, Optional.of(betId), now);
+    }
+
+    /** The payout of bet {@code betId}, which won {@code payout}. */
+    public static LedgerEntry payout(UUID id, UUID userId, UUID betId, BigDecimal payout, Instant now) {
+        Objects.requireNonNull(betId, "betId must not be null");
+        return new LedgerEntry(id, userId, LedgerEntryType.PAYOUT, payout, Optional.of(betId), now);
+    }
+
+    /** The loss of bet {@code betId}'s reserved stake. */
+    public static LedgerEntry settlementLoss(UUID id, UUID userId, UUID betId, BigDecimal stake, Instant now) {
+        Objects.requireNonNull(betId, "betId must not be null");
+        return new LedgerEntry(id, userId, LedgerEntryType.SETTLEMENT_LOSS, stake, Optional.of(betId), now);
     }
 }

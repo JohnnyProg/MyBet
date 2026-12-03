@@ -11,7 +11,7 @@ import pl.betstream.wallet.application.port.out.LedgerEntryAlreadyExistsExceptio
 import pl.betstream.wallet.domain.LedgerEntry;
 import pl.betstream.wallet.domain.LedgerEntryType;
 
-/** Same semantics as the JPA adapter, including one reservation per bet. */
+/** Same semantics as the JPA adapter, including one reservation and one settlement per bet. */
 class InMemoryLedger implements Ledger, InMemoryTransactions.Participant {
 
     private Map<UUID, LedgerEntry> entries = new LinkedHashMap<>();
@@ -24,7 +24,26 @@ class InMemoryLedger implements Ledger, InMemoryTransactions.Participant {
         if (entry.type() == LedgerEntryType.RESERVE && hasReservation(entry.betId().orElseThrow())) {
             throw new IllegalStateException("stake of bet " + entry.betId().orElseThrow() + " already reserved");
         }
+        if (isSettlement(entry) && hasSettlement(entry.betId().orElseThrow())) {
+            throw new IllegalStateException("bet " + entry.betId().orElseThrow() + " already settled");
+        }
         entries.put(entry.id(), entry);
+    }
+
+    private static boolean isSettlement(LedgerEntry entry) {
+        return entry.type() == LedgerEntryType.PAYOUT || entry.type() == LedgerEntryType.SETTLEMENT_LOSS;
+    }
+
+    @Override
+    public Optional<LedgerEntry> findReservation(UUID betId) {
+        return entries.values().stream()
+                .filter(e -> e.type() == LedgerEntryType.RESERVE && e.betId().equals(Optional.of(betId)))
+                .findFirst();
+    }
+
+    @Override
+    public boolean hasSettlement(UUID betId) {
+        return entries.values().stream().anyMatch(e -> isSettlement(e) && e.betId().equals(Optional.of(betId)));
     }
 
     @Override

@@ -17,5 +17,11 @@ public interface Ledger {
     /** Whether the stake of this bet has been reserved. */
     boolean hasReservation(UUID betId);
 
+    /** The {@code RESERVE} entry of this bet, if its stake was reserved. */
+    Optional<LedgerEntry> findReservation(UUID betId);
+
+    /** Whether this bet has been settled: it has a {@code PAYOUT} or {@code SETTLEMENT_LOSS} entry. */
+    boolean hasSettlement(UUID betId);
+
     Optional<LedgerEntry> findById(UUID entryId);
 }

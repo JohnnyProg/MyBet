@@ -68,6 +68,61 @@ class WalletTest {
         assertThat(wallet.reserved()).isEqualTo(new BigDecimal("0.00"));
     }
 
+    // --- Settlement ---
+
+    @Test
+    void winReleasesTheStakeAndAddsThePayout() {
+        Wallet wallet = wallet("70.00", "30.00").settleWin(new BigDecimal("30"), new BigDecimal("63"));
+
+        assertThat(wallet.available()).isEqualTo(new BigDecimal("133.00"));
+        assertThat(wallet.reserved()).isEqualTo(new BigDecimal("0.00"));
+        assertThat(wallet.version()).isEqualTo(7);
+    }
+
+    @Test
+    void lossRemovesTheStakeFromReservedOnly() {
+        Wallet wallet = wallet("70.00", "30.00").settleLoss(new BigDecimal("30"));
+
+        assertThat(wallet.available()).isEqualTo(new BigDecimal("70.00"));
+        assertThat(wallet.reserved()).isEqualTo(new BigDecimal("0.00"));
+        assertThat(wallet.version()).isEqualTo(7);
+    }
+
+    @Test
+    void otherReservationsStayReserved() {
+        Wallet wallet = wallet("0.00", "50.00");
+
+        assertThat(wallet.settleLoss(new BigDecimal("30")).reserved()).isEqualTo(new BigDecimal("20.00"));
+        assertThat(wallet.settleWin(new BigDecimal("30"), new BigDecimal("45")).reserved())
+                .isEqualTo(new BigDecimal("20.00"));
+    }
+
+    @Test
+    void stakeAboveReservedThrowsAndLeavesWalletUnchanged() {
+        Wallet wallet = wallet("100.00", "20.00");
+
+        assertThatThrownBy(() -> wallet.settleLoss(new BigDecimal("30")))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("has only 20.00 reserved, cannot release a stake of 30.00");
+        assertThatThrownBy(() -> wallet.settleWin(new BigDecimal("30"), new BigDecimal("60")))
+                .isInstanceOf(IllegalStateException.class);
+        assertThat(wallet.reserved()).isEqualTo(new BigDecimal("20.00"));
+        assertThat(wallet.available()).isEqualTo(new BigDecimal("100.00"));
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "-5", "1.005"})
+    void invalidSettlementAmountsAreRejectedByName(String amount) {
+        Wallet wallet = wallet("0.00", "50.00");
+
+        assertThatThrownBy(() -> wallet.settleLoss(new BigDecimal(amount)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("stake ");
+        assertThatThrownBy(() -> wallet.settleWin(new BigDecimal(amount), BigDecimal.TEN))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("stake ");
+        assertThatThrownBy(() -> wallet.settleWin(BigDecimal.TEN, new BigDecimal(amount)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("payout ");
+    }
+
     @Test
     void operationsCarryTheVersion() {
         Wallet wallet = wallet("100.00", "0.00");

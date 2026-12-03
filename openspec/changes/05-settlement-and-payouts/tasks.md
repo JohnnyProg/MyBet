@@ -33,16 +33,16 @@
 
 ## 5. wallet-service: settling funds
 
-- [ ] 5.1 Extend the domain (design D6):
+- [x] 5.1 Extend the domain (design D6):
   - `LedgerEntryType` with `PAYOUT` and `SETTLEMENT_LOSS`;
   - the `LedgerEntry` invariant `betId ⇔ type != DEPOSIT`, and the factories `payout` and `settlementLoss`;
   - `Wallet.settleWin(stake, payout)` and `Wallet.settleLoss(stake)`.
 
   Verify that `WalletTest` covers win, loss, the other reservation staying reserved, and `reserved < stake` throwing; and that `LedgerEntryTest` covers the new factories and the invariant.
-- [ ] 5.2 Add `db/migration/V2__settlement_ledger_types.sql` (widen `transactions_type_check`; add the unique index `transactions_one_settlement_per_bet`) and `Ledger.findReservation` / `hasSettlement` in `JpaLedger` and `InMemoryLedger`. Verify that `WalletPersistenceIT` shows V2 applied, that the DB rejects a second `PAYOUT`/`SETTLEMENT_LOSS` for one bet and a `PAYOUT` without a bet id, and that both new queries work.
-- [ ] 5.3 Add `NoReservationException`, the `SettleFunds` port and `SettleFundsService` (design D6), and wire it. Verify that `SettleFundsServiceTest` covers won, lost, repeat → no change, no reservation, a user mismatch, the stake taken from the `RESERVE` entry rather than the event, and an optimistic-lock conflict surfacing as `ConcurrentWalletUpdateException`.
-- [ ] 5.4 Add `BetSettledListener` and make `NoReservationException` non-retryable in `KafkaConsumerConfig`. Add the topic `bet.settled` to the test `TestcontainersConfiguration`. Verify that `BetSettledListenerTest` maps both outcomes and that a malformed payload is not retried.
-- [ ] 5.5 Add `FundsSettlementIT`, where the test plays bet-service and settlement-service on Kafka:
+- [x] 5.2 Add `db/migration/V2__settlement_ledger_types.sql` (widen `transactions_type_check`; add the unique index `transactions_one_settlement_per_bet`) and `Ledger.findReservation` / `hasSettlement` in `JpaLedger` and `InMemoryLedger`. Verify that `WalletPersistenceIT` shows V2 applied, that the DB rejects a second `PAYOUT`/`SETTLEMENT_LOSS` for one bet and a `PAYOUT` without a bet id, and that both new queries work.
+- [x] 5.3 Add `NoReservationException`, the `SettleFunds` port and `SettleFundsService` (design D6), and wire it. Verify that `SettleFundsServiceTest` covers won, lost, repeat → no change, no reservation, a user mismatch, the stake taken from the `RESERVE` entry rather than the event, and an optimistic-lock conflict surfacing as `ConcurrentWalletUpdateException`.
+- [x] 5.4 Add `BetSettledListener` and make `NoReservationException` non-retryable in `KafkaConsumerConfig`. Add the topic `bet.settled` to the test `TestcontainersConfiguration`. Verify that `BetSettledListenerTest` maps both outcomes and that a malformed payload is not retried.
+- [x] 5.5 Add `FundsSettlementIT`, where the test plays bet-service and settlement-service on Kafka:
   - deposit 100, then `bet.placed` 30 → reserved;
   - `bet.settled` `WON` 63.00 → 133.00/0.00 plus a `PAYOUT` entry;
   - a second bet `LOST` → a `SETTLEMENT_LOSS` entry;

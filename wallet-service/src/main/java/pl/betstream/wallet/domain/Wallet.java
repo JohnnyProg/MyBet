@@ -63,6 +63,38 @@ public final class Wallet {
         return new Wallet(userId, available.subtract(valid), reserved.add(valid), version);
     }
 
+    /**
+     * A bet won: releases its {@code stake} from {@code reserved} and adds {@code payout} to
+     * {@code available}.
+     *
+     * @throws IllegalStateException    if {@code reserved} is lower than the stake
+     * @throws IllegalArgumentException if an amount is not a valid amount (see {@link Money#requireAmount})
+     */
+    public Wallet settleWin(BigDecimal stake, BigDecimal payout) {
+        BigDecimal validStake = releasable(stake);
+        BigDecimal validPayout = Money.requireAmount("payout", payout);
+        return new Wallet(userId, available.add(validPayout), reserved.subtract(validStake), version);
+    }
+
+    /**
+     * A bet lost: removes its {@code stake} from {@code reserved}; {@code available} is unchanged.
+     *
+     * @throws IllegalStateException    if {@code reserved} is lower than the stake
+     * @throws IllegalArgumentException if the stake is not a valid amount (see {@link Money#requireAmount})
+     */
+    public Wallet settleLoss(BigDecimal stake) {
+        return new Wallet(userId, available, reserved.subtract(releasable(stake)), version);
+    }
+
+    private BigDecimal releasable(BigDecimal stake) {
+        BigDecimal valid = Money.requireAmount("stake", stake);
+        if (reserved.compareTo(valid) < 0) {
+            throw new IllegalStateException("wallet " + userId + " has only " + reserved.toPlainString()
+                    + " reserved, cannot release a stake of " + valid.toPlainString());
+        }
+        return valid;
+    }
+
     public UUID userId() {
         return userId;
     }

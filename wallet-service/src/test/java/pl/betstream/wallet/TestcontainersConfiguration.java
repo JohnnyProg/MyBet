@@ -49,7 +49,8 @@ public class TestcontainersConfiguration {
 
     /**
      * Kafka like the Compose stack: no automatic topic creation. In production bet-service creates
-     * {@code bet.placed}; here the same definition is declared so it exists before the listener starts.
+     * {@code bet.placed} and settlement-service {@code bet.settled}; here the same definitions are
+     * declared so they exist before the listeners start.
      */
     @TestConfiguration(proxyBeanMethods = false)
     public static class Kafka {
@@ -63,6 +64,11 @@ public class TestcontainersConfiguration {
         @Bean
         NewTopic betPlacedTopic() {
             return TopicBuilder.name(Topics.BET_PLACED).partitions(3).replicas(1).build();
+        }
+
+        @Bean
+        NewTopic betSettledTopic() {
+            return TopicBuilder.name(Topics.BET_SETTLED).partitions(3).replicas(1).build();
         }
     }
 }
