@@ -1,7 +1,10 @@
-# BetStream local infrastructure: Kafka (KRaft), PostgreSQL, Redis, Kafka UI.
-#   Start:  docker compose up -d --wait
-#   Check:  ./scripts/smoke-infra.sh
-#   Reset:  docker compose down -v   (removes all data; re-runs the PostgreSQL init script)
+# BetStream local stack: infrastructure (Kafka in KRaft mode, PostgreSQL, Redis, Kafka UI) and the
+# application (odds-feed, bet-service, wallet-service, settlement-service, frontend), built from source.
+#   Everything:       docker compose up -d --build --wait      -> UI at http://localhost:3000
+#   Infra only:       docker compose up -d --wait kafka postgres redis kafka-ui
+#                     (then run services on the host with ./mvnw -pl <service> -am spring-boot:run)
+#   Check infra:      ./scripts/smoke-infra.sh
+#   Reset:            docker compose down -v   (removes all data; re-runs the PostgreSQL init script)
 # Ports and credentials can be overridden in .env (see .env.example). Defaults are for local development only.
 name: betstream
 
@@ -87,6 +90,120 @@ services:
     depends_on:
       kafka:
         condition: service_healthy
+
+  # --- Application -----------------------------------------------------------------------------
+  # All four services are built from the root Dockerfile (MODULE picks the Maven module). Inside the
+  # Compose network they use kafka:29092, postgres and redis; on the host they keep their usual ports
+  # (stop a container before running the same service from the IDE: docker compose stop <service>).
+
+  odds-feed:
+    build:
+      context: .
+      args:
+        MODULE: odds-feed
+    image: betstream/odds-feed
+    ports:
+      - "${ODDS_FEED_PORT:-8081}:8081"
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+    depends_on:
+      kafka:
+        condition: service_healthy
+    healthcheck: &service-health
+      test: ["CMD", "curl", "-fs", "http://localhost:8081/actuator/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+
+  bet-service:
+    build:
+      context: .
+      args:
+        MODULE: bet-service
+    image: betstream/bet-service
+    ports:
+      - "${BET_SERVICE_PORT:-8082}:8082"
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/bet_db
+      SPRING_DATASOURCE_USERNAME: bet
+      SPRING_DATASOURCE_PASSWORD: ${BET_DB_PASSWORD:-bet}
+      SPRING_DATA_REDIS_HOST: redis
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      <<: *service-health
+      test: ["CMD", "curl", "-fs", "http://localhost:8082/actuator/health"]
+
+  wallet-service:
+    build:
+      context: .
+      args:
+        MODULE: wallet-service
+    image: betstream/wallet-service
+    ports:
+      - "${WALLET_SERVICE_PORT:-8083}:8083"
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/wallet_db
+      SPRING_DATASOURCE_USERNAME: wallet
+      SPRING_DATASOURCE_PASSWORD: ${WALLET_DB_PASSWORD:-wallet}
+      SPRING_DATA_REDIS_HOST: redis
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    healthcheck:
+      <<: *service-health
+      test: ["CMD", "curl", "-fs", "http://localhost:8083/actuator/health"]
+
+  settlement-service:
+    build:
+      context: .
+      args:
+        MODULE: settlement-service
+    image: betstream/settlement-service
+    ports:
+      - "${SETTLEMENT_SERVICE_PORT:-8084}:8084"
+    environment:
+      SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/settlement_db
+      SPRING_DATASOURCE_USERNAME: settlement
+      SPRING_DATASOURCE_PASSWORD: ${SETTLEMENT_DB_PASSWORD:-settlement}
+    depends_on:
+      kafka:
+        condition: service_healthy
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      <<: *service-health
+      test: ["CMD", "curl", "-fs", "http://localhost:8084/actuator/health"]
+
+  # Static UI + reverse proxy for /api/bet and /api/wallet (frontend/nginx.conf).
+  frontend:
+    build: ./frontend
+    image: betstream/frontend
+    ports:
+      - "${FRONTEND_PORT:-3000}:80"
+    depends_on:
+      bet-service:
+        condition: service_healthy
+      wallet-service:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1/"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
 
 volumes:
   kafka-data:

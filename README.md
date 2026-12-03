@@ -9,13 +9,16 @@ The full blueprint and the build roadmap are in [docs/ARCHITECTURE.md](docs/ARCH
 a choreography saga on Kafka (`bet.placed` → `wallet.funds-*` → `bet.accepted`). When a match
 finishes, `settlement-service` decides every accepted bet (`bet.settled`): wallet-service pays out
 winnings, bet-service marks the bet `WON` or `LOST` and keeps a Redis leaderboard of the top winners.
+Stage 5b adds a small React UI to play with it (Client view) and to watch it work inside (Admin / X-Ray
+view), and runs the whole system, including the services and the UI, with one `docker compose up`.
 
 ## Prerequisites
 
 | Tool | Why |
 |---|---|
 | JDK 21 | builds and runs the services (`java -version` must report 21) |
-| Docker with Compose v2 | local infrastructure; integration tests (Testcontainers); client tools used by the smoke check |
+| Docker with Compose v2 | the full local stack; integration tests (Testcontainers); client tools used by the smoke check |
+| Node.js 22 (optional) | only to work on the UI outside Docker (`frontend/`, `npm run dev`) |
 | `curl` | smoke check and health checks |
 | `unzip` | the Maven Wrapper verifies the checksum of the `.zip` Maven distribution and needs `unzip` to use it |
 
@@ -26,9 +29,15 @@ On Docker Desktop for macOS, `./scripts/smoke-infra.sh` needs host networking
 ## Quick start
 
 ```bash
-./scripts/verify.sh            # everything CI checks: compose file + full build with tests
-docker compose up -d --wait    # Kafka, PostgreSQL, Redis, Kafka UI
-./scripts/smoke-infra.sh       # checks the running stack end to end
+docker compose up -d --build --wait   # infrastructure + all four services + the UI (first build takes a few minutes)
+```
+
+Then open <http://localhost:3000> (Client view: create a user, deposit, bet, watch the bet settle)
+and <http://localhost:3000/admin> (Admin / X-Ray view). See [Demo UI](#demo-ui).
+
+```bash
+./scripts/verify.sh                   # everything CI checks: compose file + full build with tests
+./scripts/smoke-infra.sh              # starts only the infrastructure and checks it end to end
 ```
 
 ## Modules
@@ -40,6 +49,7 @@ docker compose up -d --wait    # Kafka, PostgreSQL, Redis, Kafka UI
 | `bet-service` | Spring Boot service | 8082 | `pl.betstream.bet` |
 | `wallet-service` | Spring Boot service | 8083 | `pl.betstream.wallet` |
 | `settlement-service` | Spring Boot service | 8084 | `pl.betstream.settlement` |
+| `frontend` | React + TypeScript (Vite), served by Nginx; not a Maven module | 3000 | – |
 
 Each service is hexagonal: `domain`, `application`, `adapters.inbound`, `adapters.outbound`
 (`adapters/in` and `adapters/out` in the project rules; `in` is a Java keyword).
@@ -68,10 +78,11 @@ finds it through `/var/run/docker.sock`.
 
 ## Run a service locally
 
-All four services connect to the local stack with its default settings, so start it first.
+All four services connect to the local infrastructure with their default settings. Start only the
+infrastructure, so that no service container takes the ports:
 
 ```bash
-docker compose up -d --wait
+docker compose up -d --wait kafka postgres redis kafka-ui   # infrastructure only
 ./mvnw -pl bet-service -am spring-boot:run   # -am also builds common-events, which the service uses
 curl localhost:8082/actuator/health          # {"status":"UP"}
 ```
@@ -90,10 +101,10 @@ Connection settings follow Spring Boot's standard properties, so environment var
 
 ## Live odds: odds-feed and bet-service
 
-Run both against the stack, each in its own terminal:
+Run both against the infrastructure, each in its own terminal (or use the full Compose stack):
 
 ```bash
-docker compose up -d --wait
+docker compose up -d --wait kafka postgres redis kafka-ui   # infrastructure only
 ./mvnw -pl odds-feed -am spring-boot:run      # port 8081
 ./mvnw -pl bet-service -am spring-boot:run    # port 8082
 ```
@@ -304,10 +315,10 @@ BETSTREAM_OUTBOX_ENABLED=false java -jar bet-service/target/bet-service-0.1.0-SN
 ## Wallets and bet acceptance
 
 A placed bet is `PENDING` until wallet-service has tried to reserve its stake. Run all three
-services against the stack, each in its own terminal:
+services against the infrastructure, each in its own terminal (or use the full Compose stack):
 
 ```bash
-docker compose up -d --wait
+docker compose up -d --wait kafka postgres redis kafka-ui   # infrastructure only
 ./mvnw -pl odds-feed -am spring-boot:run        # port 8081
 ./mvnw -pl bet-service -am spring-boot:run      # port 8082
 ./mvnw -pl wallet-service -am spring-boot:run   # port 8083
@@ -423,10 +434,11 @@ docker compose exec redis redis-cli --scan --pattern 'idem:wallet:*'
 
 When a match finishes, every accepted bet on it is decided: the bet on the result is `WON` with
 payout `stake × odds`, cut to the cent (30.00 × 1.85 = 55.50), and every other bet is `LOST` with
-payout 0. Run all four services against the stack, each in its own terminal:
+payout 0. Run all four services against the infrastructure, each in its own terminal (or use the
+full Compose stack):
 
 ```bash
-docker compose up -d --wait
+docker compose up -d --wait kafka postgres redis kafka-ui   # infrastructure only
 ./mvnw -pl odds-feed -am spring-boot:run          # port 8081
 ./mvnw -pl bet-service -am spring-boot:run        # port 8082
 ./mvnw -pl wallet-service -am spring-boot:run     # port 8083
@@ -510,6 +522,71 @@ topic is `bet.settled`.
 | bet-service | `betstream.leaderboard.key` | `leaderboard` | Redis sorted set of total winnings in cents; counted bet ids in `<key>:counted` |
 | settlement-service | `betstream.outbox.*` | as wallet-service | outbox relay, see [wallet-service settings](#wallet-service-settings) |
 
+## Demo UI
+
+`frontend/` is a small React + TypeScript app (Vite, plain CSS, no state or UI libraries). In
+Compose it is built into static files and served by Nginx on <http://localhost:3000>. Nginx also
+proxies the APIs under the same origin, so the browser needs no CORS:
+
+| Path | Goes to |
+|---|---|
+| `/api/bet/**` | bet-service (`/api/bet/matches` → `bet-service:8082/matches`); `/api/bet/bets/stream` unbuffered for SSE |
+| `/api/wallet/**` | wallet-service (`/api/wallet/wallets/{id}` → `wallet-service:8083/wallets/{id}`) |
+| anything else | the UI (`/admin` too: the app picks the view from the path) |
+
+**Client view (`/`).** *New user* creates a random UUID; users are kept in this browser's
+`localStorage`, as there is no login (`X-User-Id`). Deposit, then click a price in the match list
+and place a bet. The slip handles the API's refusals: if the odds moved, it offers to bet at the
+new price (`409 ODDS_CHANGED`); it also explains `MATCH_FINISHED`, `429` and `503`. *My bets* follow
+`GET /bets/stream?userId=…` live: `PENDING` → `ACCEPTED` (the stake shows up as reserved) → `WON` /
+`LOST` when the match finishes, which takes about 2.5 minutes with the default simulation. Odds are
+polled every 2 s, and the leaderboard every 10 s.
+
+**Admin / X-Ray view (`/admin`).**
+- *Wallets:* all wallets with their balances. Click one to see its ledger (`DEPOSIT`, `RESERVE`, `PAYOUT`, `SETTLEMENT_LOSS`) and its bets.
+- *Outboxes:* the outboxes of bet-service and wallet-service. `PENDING` rows are highlighted; click *event* to see the payload. Stop the relay or Kafka (`docker compose stop kafka`) and watch the records stay `PENDING`, then go out as soon as Kafka is back.
+- *Live bet events:* a log of every bet status change in the system.
+
+Matches of an earlier odds-feed run stay unfinished in the catalog forever (odds-feed keeps matches
+in memory, see [odds-feed](#odds-feed-the-simulator)). A bet on one of them is accepted but never
+settled, so bet on matches that kicked off recently (their kickoff shows a time, not a date).
+
+The Admin view reads three endpoints added for it. They are read-only and **unauthenticated, for
+local demo use only**:
+
+| Endpoint | Responses |
+|---|---|
+| `GET /admin/outbox?status=&limit=` (bet-service and wallet-service) | `200`: outbox records newest first (`id`, `aggregateId`, `topic`, `messageKey`, `status`, `createdAt`, `sentAt`, `payload`); `status` `PENDING`/`SENT` filters; `limit` 1–500, default 50; `400` otherwise |
+| `GET /admin/wallets?limit=` (wallet-service) | `200`: all wallets newest first (`userId`, `available`, `reserved`, `createdAt`); `limit` 1–500, default 100 |
+| `GET /wallets/{userId}/transactions?limit=` (wallet-service) | `200`: the wallet's ledger newest first (`id`, `type`, `amount`, `betId`, `createdAt`); `limit` 1–500, default 100; `404` if the user has no wallet |
+
+### Running the stack
+
+```bash
+docker compose up -d --build --wait            # everything; --build picks up code changes
+docker compose up -d --build bet-service       # rebuild and restart one service after a change
+docker compose stop bet-service                # free port 8082 to run bet-service from the IDE instead
+docker compose logs -f bet-service settlement-service
+```
+
+Each service is built from the root `Dockerfile` (`--build-arg MODULE=<service>`, tests skipped;
+`./mvnw verify` runs them). Inside Compose the services use `kafka:29092`, `postgres` and `redis`.
+On the host they keep their usual ports, so Swagger UI stays at
+`http://localhost:<port>/swagger-ui.html`.
+
+### Working on the UI
+
+With the services running (in Compose or on the host), start the Vite dev server. It reloads on
+every save and proxies `/api/bet` and `/api/wallet` to `localhost:8082` and `localhost:8083`
+(override with `BET_API` / `WALLET_API`):
+
+```bash
+cd frontend
+npm ci
+npm run dev        # http://localhost:5173
+npm run build      # type check + production build into frontend/dist
+```
+
 ## Design decisions
 
 - **Redis unavailable → bets are refused (`503`).** Placing a bet needs Redis three times: the rate
@@ -573,7 +650,7 @@ topic is `bet.settled`.
 
 ## Local infrastructure
 
-`docker-compose.yml` starts:
+`docker-compose.yml` starts the application (see [Demo UI](#demo-ui)) and this infrastructure:
 
 | Service | From the host | From other containers | Credentials (defaults) |
 |---|---|---|---|
@@ -596,7 +673,8 @@ Kafka topics are never created automatically (`auto.create.topics.enable=false`)
 produces to a topic creates it (see [Kafka topics](#kafka-topics)).
 
 ```bash
-docker compose up -d --wait           # start and wait until healthy
+docker compose up -d --wait kafka postgres redis kafka-ui   # infrastructure only, wait until healthy
+docker compose up -d --build --wait   # everything, including the services and the UI
 docker compose ps                     # status
 docker compose logs -f kafka          # logs of one service
 docker compose down                   # stop, keep data
@@ -605,7 +683,8 @@ docker compose down -v                # stop and delete all data
 
 ### Smoke check
 
-`./scripts/smoke-infra.sh` starts the stack if needed and checks, printing PASS/FAIL for each:
+`./scripts/smoke-infra.sh` starts the infrastructure services if needed (never the application
+containers, so nothing is built) and checks, printing PASS/FAIL for each:
 a Kafka round trip through both listeners, that each database role can use its own database and is
 refused on the others, Redis `PING`, and that Kafka UI shows the cluster online.
 It exits non-zero if any check fails. Add `--down` to stop the stack afterwards.
@@ -648,7 +727,9 @@ Docker, so the integration tests run there too. It runs nothing that
 pom.xml                      root build: modules, Java 21, managed versions, Enforcer
 mvnw, .mvn/wrapper/          Maven Wrapper (pinned Maven + checksum)
 common-events/ ...           modules (see table above)
-docker-compose.yml           local infrastructure
+docker-compose.yml           local stack: infrastructure, services, UI
+Dockerfile                   image of any Spring Boot service (--build-arg MODULE=<service>)
+frontend/                    React UI (Vite) + Nginx config and image
 .env.example                 overridable settings
 infra/postgres/init/         creates the per-service databases and roles
 scripts/verify.sh            local equivalent of CI

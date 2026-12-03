@@ -8,6 +8,7 @@ import org.springframework.context.annotation.Configuration;
 import pl.betstream.bet.application.GetBetService;
 import pl.betstream.bet.application.GetLeaderboardService;
 import pl.betstream.bet.application.GetOddsService;
+import pl.betstream.bet.application.InspectOutboxService;
 import pl.betstream.bet.application.ListUserBetsService;
 import pl.betstream.bet.application.PlaceBetService;
 import pl.betstream.bet.application.RecordFundsOutcomeService;
@@ -22,6 +23,7 @@ import pl.betstream.bet.application.port.out.IdempotencyStore;
 import pl.betstream.bet.application.port.out.MatchRepository;
 import pl.betstream.bet.application.port.out.Leaderboard;
 import pl.betstream.bet.application.port.out.OddsCache;
+import pl.betstream.bet.application.port.out.OutboxRecords;
 import pl.betstream.bet.application.port.out.PlacedBets;
 import pl.betstream.bet.application.port.out.RateLimiter;
 
@@ -91,5 +93,10 @@ public class ApplicationConfig {
     @Bean
     ListUserBetsService listUserBetsService(PlacedBets placedBets) {
         return new ListUserBetsService(placedBets);
+    }
+
+    @Bean
+    InspectOutboxService inspectOutboxService(OutboxRecords outboxRecords) {
+        return new InspectOutboxService(outboxRecords);
     }
 }

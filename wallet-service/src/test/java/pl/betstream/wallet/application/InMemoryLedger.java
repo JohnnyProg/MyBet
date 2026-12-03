@@ -1,6 +1,7 @@
 package pl.betstream.wallet.application;
 
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -55,6 +56,15 @@ class InMemoryLedger implements Ledger, InMemoryTransactions.Participant {
     @Override
     public Optional<LedgerEntry> findById(UUID entryId) {
         return Optional.ofNullable(entries.get(entryId));
+    }
+
+    @Override
+    public List<LedgerEntry> entriesOf(UUID walletId, int limit) {
+        return entries.values().stream()
+                .filter(e -> e.userId().equals(walletId))
+                .sorted(Comparator.comparing(LedgerEntry::createdAt).thenComparing(LedgerEntry::id).reversed())
+                .limit(limit)
+                .toList();
     }
 
     List<LedgerEntry> entries() {

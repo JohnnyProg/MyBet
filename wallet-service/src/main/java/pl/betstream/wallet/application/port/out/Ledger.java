@@ -1,5 +1,6 @@
 package pl.betstream.wallet.application.port.out;
 
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import pl.betstream.wallet.domain.LedgerEntry;
@@ -24,4 +25,7 @@ public interface Ledger {
     boolean hasSettlement(UUID betId);
 
     Optional<LedgerEntry> findById(UUID entryId);
+
+    /** At most {@code limit} entries of the wallet, newest first (by creation time, then by id); read-only. */
+    List<LedgerEntry> entriesOf(UUID walletId, int limit);
 }

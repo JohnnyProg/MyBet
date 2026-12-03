@@ -5,9 +5,11 @@ import jakarta.persistence.EntityManager;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.PersistenceException;
 import java.util.EnumSet;
+import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import pl.betstream.wallet.application.port.out.Ledger;
@@ -74,5 +76,12 @@ public class JpaLedger implements Ledger {
     @Transactional(readOnly = true)
     public Optional<LedgerEntry> findById(UUID entryId) {
         return entries.findById(entryId).map(LedgerEntryEntity::toDomain);
+    }
+
+    @Override
+    @Transactional(readOnly = true)
+    public List<LedgerEntry> entriesOf(UUID walletId, int limit) {
+        return entries.findByWalletIdOrderByCreatedAtDescIdDesc(walletId, PageRequest.of(0, limit)).stream()
+                .map(LedgerEntryEntity::toDomain).toList();
     }
 }

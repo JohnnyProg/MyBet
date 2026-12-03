@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Starts the local infrastructure (docker-compose.yml) and checks that it behaves as specified:
+# Starts the local infrastructure services of docker-compose.yml (kafka, postgres, redis, kafka-ui;
+# never the application services, so nothing is built) and checks that they behave as specified:
 #   - Kafka: topic create -> produce -> consume on the container listener (kafka:29092)
 #            and on the host listener (localhost:$KAFKA_PORT)
 #   - PostgreSQL: each service role can use its own database and is refused on the others
@@ -10,7 +11,7 @@
 # through the same localhost ports your applications use. Requires only Docker and curl.
 #
 # Usage: ./scripts/smoke-infra.sh [--down]
-#   --down   stop the stack (keeping volumes) after the checks
+#   --down   stop the whole stack (keeping volumes) after the checks
 set -uo pipefail
 
 cd "$(dirname "$0")/.." || exit 2
@@ -19,7 +20,7 @@ DOWN=false
 for arg in "$@"; do
   case "$arg" in
     --down) DOWN=true ;;
-    -h|--help) sed -n '2,15p' "$0"; exit 0 ;;
+    -h|--help) sed -n '2,16p' "$0"; exit 0 ;;
     *) echo "unknown option: $arg" >&2; exit 2 ;;
   esac
 done
@@ -67,8 +68,9 @@ host_psql() { # <user> <password> <database> <sql>
     psql --no-psqlrc -v ON_ERROR_STOP=1 -h localhost -p "$POSTGRES_PORT" -U "$1" -d "$3" -tA -c "$4"
 }
 
-echo "Starting stack (docker compose up -d --wait) ..."
-if ! docker compose up -d --wait; then
+INFRA_SERVICES=(kafka postgres redis kafka-ui)
+echo "Starting infrastructure (docker compose up -d --wait ${INFRA_SERVICES[*]}) ..."
+if ! docker compose up -d --wait "${INFRA_SERVICES[@]}"; then
   echo "FAIL  stack did not become healthy; see: docker compose ps / docker compose logs" >&2
   exit 1
 fi

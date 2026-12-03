@@ -1,7 +1,9 @@
 package pl.betstream.wallet.adapters.outbound.persistence;
 
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
+import org.springframework.data.domain.Pageable;
 import org.springframework.data.jpa.repository.JpaRepository;
 import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
@@ -16,4 +18,7 @@ interface SpringDataWalletRepository extends JpaRepository<WalletEntity, UUID> {
             VALUES (:userId, 0, 0, 0, :now)
             ON CONFLICT (user_id) DO NOTHING""", nativeQuery = true)
     int insertIfMissing(@Param("userId") UUID userId, @Param("now") Instant now);
+
+    /** Newest wallets first (inspection only). */
+    List<WalletEntity> findAllByOrderByCreatedAtDescUserIdDesc(Pageable page);
 }

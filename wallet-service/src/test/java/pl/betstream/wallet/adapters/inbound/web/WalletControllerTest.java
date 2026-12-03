@@ -15,6 +15,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.List;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.params.ParameterizedTest;
@@ -32,7 +33,9 @@ import pl.betstream.wallet.application.RequestInProgressException;
 import pl.betstream.wallet.application.ServiceUnavailableException;
 import pl.betstream.wallet.application.port.in.Deposit;
 import pl.betstream.wallet.application.port.in.Deposit.DepositResult;
+import pl.betstream.wallet.application.port.in.GetLedger;
 import pl.betstream.wallet.application.port.in.GetWallet;
+import pl.betstream.wallet.domain.LedgerEntry;
 import pl.betstream.wallet.domain.Wallet;
 import pl.betstream.wallet.domain.WalletNotFoundException;
 
@@ -53,6 +56,9 @@ class WalletControllerTest {
 
     @MockitoBean
     private GetWallet getWallet;
+
+    @MockitoBean
+    private GetLedger getLedger;
 
     private static MockHttpServletRequestBuilder postDeposit(String user, String key, String body) {
         MockHttpServletRequestBuilder request = post("/wallets/" + user + "/deposits")
@@ -212,5 +218,55 @@ class WalletControllerTest {
     void nonUuidWalletIs400() throws Exception {
         expectProblem(mvc.perform(get("/wallets/alice")), 400)
                 .andExpect(jsonPath("$.errors[*].field", hasItem("userId")));
+    }
+
+    // --- GET /wallets/{userId}/transactions ---
+
+    @Test
+    void ledgerEntriesAsJsonNewestFirst() throws Exception {
+        UUID reserveId = UUID.fromString("5a6b7c8d-9e0f-4a1b-8c2d-3e4f5a6b7c8d");
+        UUID depositId = UUID.fromString("6b7c8d9e-0f1a-4b2c-9d3e-4f5a6b7c8d9e");
+        UUID bet = UUID.fromString("7c8d9e0f-1a2b-4c3d-8e4f-5a6b7c8d9e0f");
+        when(getLedger.entries(USER, 100)).thenReturn(List.of(
+                LedgerEntry.reservation(reserveId, USER, bet, new BigDecimal("30.00"),
+                        Instant.parse("2026-12-03T10:01:00Z")),
+                LedgerEntry.deposit(depositId, USER, new BigDecimal("100.00"), Instant.parse("2026-12-03T10:00:00Z"))));
+
+        mvc.perform(get("/wallets/" + USER + "/transactions"))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        [{"id":"%s","type":"RESERVE","amount":30.00,"betId":"%s","createdAt":"2026-12-03T10:01:00Z"},
+                         {"id":"%s","type":"DEPOSIT","amount":100.00,"betId":null,"createdAt":"2026-12-03T10:00:00Z"}]
+                        """.formatted(reserveId, bet, depositId), true))
+                .andExpect(content().string(org.hamcrest.Matchers.containsString("\"amount\":30.00")));
+    }
+
+    @Test
+    void ledgerExplicitLimitIsPassedOn() throws Exception {
+        when(getLedger.entries(USER, 2)).thenReturn(List.of());
+
+        mvc.perform(get("/wallets/" + USER + "/transactions").param("limit", "2")).andExpect(status().isOk());
+
+        verify(getLedger).entries(USER, 2);
+    }
+
+    @Test
+    void ledgerOfUnknownWalletIs404() throws Exception {
+        when(getLedger.entries(USER, 100)).thenThrow(new WalletNotFoundException(USER));
+
+        expectProblem(mvc.perform(get("/wallets/" + USER + "/transactions")), 404);
+    }
+
+    @Test
+    void ledgerOfNonUuidUserIs400() throws Exception {
+        expectProblem(mvc.perform(get("/wallets/alice/transactions")), 400);
+        verifyNoInteractions(getLedger);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "501", "ten"})
+    void ledgerWithInvalidLimitIs400(String limit) throws Exception {
+        expectProblem(mvc.perform(get("/wallets/" + USER + "/transactions").param("limit", limit)), 400);
+        verifyNoInteractions(getLedger);
     }
 }

@@ -8,6 +8,7 @@ import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.UUID;
+import pl.betstream.wallet.application.port.out.WalletSummary;
 import pl.betstream.wallet.domain.Wallet;
 
 /** Row of {@code wallets} (migration V1). Mapped to and from {@link Wallet}; JPA stays out of the domain. */
@@ -45,6 +46,11 @@ public class WalletEntity {
     void apply(Wallet wallet) {
         this.available = wallet.available();
         this.reserved = wallet.reserved();
+    }
+
+    /** Read model for listing wallets (includes the opening time, which the domain does not carry). */
+    WalletSummary toSummary() {
+        return new WalletSummary(userId, available, reserved, createdAt);
     }
 
     Wallet toDomain() {

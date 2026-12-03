@@ -30,3 +30,7 @@ desktop.ini
 
 # Logs
 *.log
+
+# Frontend (Node) dependencies and build output
+frontend/node_modules/
+frontend/dist/

@@ -29,6 +29,7 @@ import pl.betstream.bet.application.port.out.IdempotencyStore;
 import pl.betstream.bet.application.port.out.Leaderboard;
 import pl.betstream.bet.application.port.out.MatchRepository;
 import pl.betstream.bet.application.port.out.OddsCache;
+import pl.betstream.bet.application.port.out.OutboxRecords;
 import pl.betstream.bet.application.port.out.PlacedBets;
 import pl.betstream.bet.application.port.out.RateLimiter;
 import pl.betstream.bet.application.port.out.Transactions;
@@ -71,6 +72,9 @@ class MatchControllerTest {
 
     @MockitoBean
     private Leaderboard leaderboard;
+
+    @MockitoBean
+    private OutboxRecords outboxRecords;
 
     @MockitoBean
     private Transactions transactions;

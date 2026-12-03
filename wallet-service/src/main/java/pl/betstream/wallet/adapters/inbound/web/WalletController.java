@@ -4,14 +4,18 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.enums.ParameterIn;
 import io.swagger.v3.oas.annotations.headers.Header;
+import io.swagger.v3.oas.annotations.media.ArraySchema;
 import io.swagger.v3.oas.annotations.media.Content;
 import io.swagger.v3.oas.annotations.media.Schema;
 import io.swagger.v3.oas.annotations.responses.ApiResponse;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
+import jakarta.validation.constraints.Max;
+import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Size;
 import java.net.URI;
+import java.util.List;
 import java.util.UUID;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.MediaType;
@@ -23,9 +27,11 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestHeader;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import pl.betstream.wallet.application.port.in.Deposit;
 import pl.betstream.wallet.application.port.in.Deposit.DepositResult;
+import pl.betstream.wallet.application.port.in.GetLedger;
 import pl.betstream.wallet.application.port.in.GetWallet;
 
 @RestController
@@ -37,10 +43,12 @@ public class WalletController {
 
     private final Deposit deposit;
     private final GetWallet getWallet;
+    private final GetLedger getLedger;
 
-    public WalletController(Deposit deposit, GetWallet getWallet) {
+    public WalletController(Deposit deposit, GetWallet getWallet, GetLedger getLedger) {
         this.deposit = deposit;
         this.getWallet = getWallet;
+        this.getLedger = getLedger;
     }
 
     @PostMapping(path = "/{userId}/deposits", consumes = MediaType.APPLICATION_JSON_VALUE)
@@ -88,5 +96,25 @@ public class WalletController {
                     schema = @Schema(implementation = ProblemDetail.class)))
     public WalletResponse get(@Parameter(description = "The wallet's user (UUID)") @PathVariable("userId") UUID userId) {
         return WalletResponse.from(getWallet.get(userId));
+    }
+
+    @GetMapping("/{userId}/transactions")
+    @Operation(summary = "Get a wallet's ledger",
+            description = "The wallet's append-only ledger entries (deposits, reservations, payouts, losses), "
+                    + "newest first.")
+    @ApiResponse(responseCode = "200", description = "The entries; empty array for a wallet without entries",
+            content = @Content(array = @ArraySchema(schema = @Schema(implementation = LedgerEntryResponse.class))))
+    @ApiResponse(responseCode = "400", description = "The user id is not a UUID, or limit is not between 1 and 500",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ProblemDetail.class)))
+    @ApiResponse(responseCode = "404", description = "The user has no wallet (never deposited)",
+            content = @Content(mediaType = MediaType.APPLICATION_PROBLEM_JSON_VALUE,
+                    schema = @Schema(implementation = ProblemDetail.class)))
+    public List<LedgerEntryResponse> transactions(
+            @Parameter(description = "The wallet's user (UUID)") @PathVariable("userId") UUID userId,
+            @Parameter(description = "How many entries at most, 1 to 500",
+                    schema = @Schema(minimum = "1", maximum = "500", defaultValue = "100"))
+            @RequestParam(defaultValue = "100") @Min(GetLedger.MIN_LIMIT) @Max(GetLedger.MAX_LIMIT) int limit) {
+        return getLedger.entries(userId, limit).stream().map(LedgerEntryResponse::from).toList();
     }
 }
