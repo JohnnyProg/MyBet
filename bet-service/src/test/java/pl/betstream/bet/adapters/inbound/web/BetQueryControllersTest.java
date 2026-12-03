@@ -10,6 +10,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
@@ -24,6 +25,7 @@ import pl.betstream.bet.domain.Bet;
 import pl.betstream.bet.domain.BetNotFoundException;
 import pl.betstream.bet.domain.BetStatus;
 import pl.betstream.bet.domain.MatchResult;
+import pl.betstream.bet.domain.RejectionReason;
 
 /** GET /bets/{id} and GET /users/{id}/bets. */
 @WebMvcTest({BetController.class, UserBetsController.class})
@@ -47,7 +49,7 @@ class BetQueryControllersTest {
 
     private static Bet bet(UUID id, String stake, String odds, String createdAt) {
         return Bet.restore(id, USER, MATCH, MatchResult.HOME_WIN, new BigDecimal(stake), new BigDecimal(odds),
-                BetStatus.PENDING, Instant.parse(createdAt));
+                BetStatus.PENDING, Optional.empty(), Instant.parse(createdAt));
     }
 
     @Test
@@ -62,6 +64,60 @@ class BetQueryControllersTest {
                          "status":"PENDING","createdAt":"2026-12-02T12:00:00.123Z"}""".formatted(BET, USER, MATCH),
                         true))
                 .andExpect(content().string(org.hamcrest.Matchers.containsString("\"stake\":50.00,\"odds\":2.10")));
+    }
+
+    @Test
+    void pendingBetHasNoRejectionReason() throws Exception {
+        when(getBet.get(BET)).thenReturn(bet(BET, "50", "2.10", "2026-12-02T12:00:00Z"));
+
+        mvc.perform(get("/bets/{id}", BET))
+                .andExpect(jsonPath("$.status").value("PENDING"))
+                .andExpect(jsonPath("$.rejectionReason").doesNotExist());
+    }
+
+    @Test
+    void acceptedBetIsReturnedWithoutRejectionReason() throws Exception {
+        when(getBet.get(BET)).thenReturn(bet(BET, "50", "2.10", "2026-12-02T12:00:00Z").accept());
+
+        mvc.perform(get("/bets/{id}", BET))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"id":"%s","userId":"%s","matchId":"%s","selection":"1","stake":50.00,"odds":2.10,
+                         "status":"ACCEPTED","createdAt":"2026-12-02T12:00:00Z"}""".formatted(BET, USER, MATCH),
+                        true))
+                .andExpect(jsonPath("$.rejectionReason").doesNotExist());
+    }
+
+    @Test
+    void rejectedBetCarriesItsReason() throws Exception {
+        when(getBet.get(BET)).thenReturn(
+                bet(BET, "50", "2.10", "2026-12-02T12:00:00Z").reject(RejectionReason.INSUFFICIENT_FUNDS));
+
+        mvc.perform(get("/bets/{id}", BET))
+                .andExpect(status().isOk())
+                .andExpect(content().json("""
+                        {"id":"%s","userId":"%s","matchId":"%s","selection":"1","stake":50.00,"odds":2.10,
+                         "status":"REJECTED","rejectionReason":"INSUFFICIENT_FUNDS",
+                         "createdAt":"2026-12-02T12:00:00Z"}""".formatted(BET, USER, MATCH), true));
+    }
+
+    @Test
+    void userBetsWithMixedStatusesCarryReasonOnlyWhenRejected() throws Exception {
+        UUID accepted = UUID.randomUUID();
+        UUID rejected = UUID.randomUUID();
+        when(listUserBets.list(USER)).thenReturn(List.of(
+                bet(rejected, "10", "3.40", "2026-12-02T13:00:00Z").reject(RejectionReason.WALLET_NOT_FOUND),
+                bet(accepted, "50", "2.10", "2026-12-02T12:00:00Z").accept()));
+
+        mvc.perform(get("/users/{id}/bets", USER))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.length()").value(2))
+                .andExpect(jsonPath("$[0].id").value(rejected.toString()))
+                .andExpect(jsonPath("$[0].status").value("REJECTED"))
+                .andExpect(jsonPath("$[0].rejectionReason").value("WALLET_NOT_FOUND"))
+                .andExpect(jsonPath("$[1].id").value(accepted.toString()))
+                .andExpect(jsonPath("$[1].status").value("ACCEPTED"))
+                .andExpect(jsonPath("$[1].rejectionReason").doesNotExist());
     }
 
     @Test

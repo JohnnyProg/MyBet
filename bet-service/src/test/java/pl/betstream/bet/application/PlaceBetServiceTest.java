@@ -36,8 +36,9 @@ class PlaceBetServiceTest {
     private final InMemoryMatchRepository matches = new InMemoryMatchRepository();
     private final InMemoryOddsCache oddsCache = new InMemoryOddsCache();
     private final InMemoryPlacedBets placedBets = new InMemoryPlacedBets();
+    private final RecordingBetStatusNotifier notifier = new RecordingBetStatusNotifier();
     private final PlaceBetService service = new PlaceBetService(rateLimiter, idempotency, matches, oddsCache,
-            placedBets, Clock.fixed(NOW, ZoneOffset.UTC));
+            placedBets, notifier, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
     void openMatchWithOdds() {
@@ -254,7 +255,7 @@ class PlaceBetServiceTest {
             }
         };
         PlaceBetService withFailingRelease = new PlaceBetService(rateLimiter, failingRelease, matches, oddsCache,
-                placedBets, Clock.fixed(NOW, ZoneOffset.UTC));
+                placedBets, notifier, Clock.fixed(NOW, ZoneOffset.UTC));
 
         assertThatThrownBy(() -> withFailingRelease.place(command("50", "2.10")))
                 .hasMessage("database down")
@@ -303,5 +304,54 @@ class PlaceBetServiceTest {
                 .isInstanceOf(IdempotencyKeyReusedException.class);
         assertThat(placedBets.count()).isEqualTo(1);
         assertKeyFree();
+    }
+
+    // --- Live status notifications ---
+
+    @Test
+    void newBetIsAnnouncedOnce() {
+        PlacementResult result = service.place(command("50", "2.10"));
+
+        assertThat(notifier.bets()).singleElement().satisfies(bet -> {
+            assertThat(bet.id()).isEqualTo(result.betId());
+            assertThat(bet.status()).isEqualTo(BetStatus.PENDING);
+        });
+    }
+
+    @Test
+    void replayIsNotAnnounced() {
+        service.place(command("50", "2.10"));
+
+        service.place(command("50", "2.10"));
+
+        assertThat(notifier.notifications()).hasSize(1);
+    }
+
+    @Test
+    void replayAfterLostKeyIsNotAnnounced() {
+        service.place(command("50", "2.10"));
+        idempotency.forget(KEY);
+
+        service.place(command("50", "2.10"));
+
+        assertThat(notifier.notifications()).hasSize(1);
+    }
+
+    @Test
+    void refusedBetIsNotAnnounced() {
+        assertThatThrownBy(() -> service.place(command("50", "2.30"))).isInstanceOf(OddsChangedException.class);
+
+        assertThat(notifier.notifications()).isEmpty();
+    }
+
+    @Test
+    void failingNotifierNeverFailsThePlacement() {
+        notifier.failure = new IllegalStateException("stream broken");
+
+        PlacementResult result = service.place(command("50", "2.10"));
+
+        assertThat(result.status()).isEqualTo(BetStatus.PENDING);
+        assertThat(placedBets.count()).isEqualTo(1);
+        assertThat(idempotency.entry(KEY)).hasValueSatisfying(e -> assertThat(e.result()).isEqualTo(result));
     }
 }

@@ -11,11 +11,12 @@ import pl.betstream.bet.application.port.out.PlacedBets;
 import pl.betstream.bet.domain.Bet;
 
 /** Keyed by bet id like the {@code bets} primary key; {@link #failure} simulates a failing transaction. */
-class InMemoryPlacedBets implements PlacedBets {
+class InMemoryPlacedBets implements PlacedBets, InMemoryTransactions.Participant {
 
-    private final Map<UUID, Bet> bets = new LinkedHashMap<>();
+    private Map<UUID, Bet> bets = new LinkedHashMap<>();
     RuntimeException failure;
     int adds;
+    int updates;
 
     @Override
     public synchronized void add(Bet bet) {
@@ -26,6 +27,23 @@ class InMemoryPlacedBets implements PlacedBets {
         if (bets.containsKey(bet.id())) {
             throw new BetAlreadyExistsException(bet.id(), null);
         }
+        bets.put(bet.id(), bet);
+    }
+
+    @Override
+    public synchronized void updateStatus(Bet bet) {
+        if (failure != null) {
+            throw failure;
+        }
+        if (!bets.containsKey(bet.id())) {
+            throw new IllegalStateException("bet " + bet.id() + " does not exist");
+        }
+        bets.put(bet.id(), bet);
+        updates++;
+    }
+
+    /** Puts a bet as stored, e.g. as test setup. */
+    synchronized void put(Bet bet) {
         bets.put(bet.id(), bet);
     }
 
@@ -44,5 +62,16 @@ class InMemoryPlacedBets implements PlacedBets {
 
     synchronized int count() {
         return bets.size();
+    }
+
+    @Override
+    public synchronized Object snapshot() {
+        return new LinkedHashMap<>(bets);
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public synchronized void restore(Object snapshot) {
+        bets = new LinkedHashMap<>((Map<UUID, Bet>) snapshot);
     }
 }

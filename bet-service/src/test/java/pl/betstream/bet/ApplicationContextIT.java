@@ -49,6 +49,14 @@ class ApplicationContextIT {
     }
 
     @Test
+    void betAcceptedTopicIsCreatedWithThreePartitions() {
+        Map<String, TopicDescription> topics = kafkaAdmin.describeTopics("bet.accepted");
+
+        assertThat(topics).containsKey("bet.accepted");
+        assertThat(topics.get("bet.accepted").partitions()).hasSize(3);
+    }
+
+    @Test
     void contextStartsAndReportsHealthUp() throws Exception {
         mockMvc.perform(get("/actuator/health"))
                 .andExpect(status().isOk())

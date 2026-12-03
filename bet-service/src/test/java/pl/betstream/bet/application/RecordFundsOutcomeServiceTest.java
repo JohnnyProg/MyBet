@@ -1,0 +1,152 @@
+package pl.betstream.bet.application;
+
+import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
+
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.Optional;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import pl.betstream.bet.domain.Bet;
+import pl.betstream.bet.domain.BetStatus;
+import pl.betstream.bet.domain.MatchResult;
+import pl.betstream.bet.domain.RejectionReason;
+
+class RecordFundsOutcomeServiceTest {
+
+    private static final UUID BET = UUID.randomUUID();
+    private static final Instant NOW = Instant.parse("2026-12-03T12:00:00Z");
+
+    private final InMemoryTransactions transactions = new InMemoryTransactions();
+    private final InMemoryPlacedBets bets = new InMemoryPlacedBets();
+    private final InMemoryAcceptedBets acceptedBets = new InMemoryAcceptedBets(transactions);
+    private final RecordingBetStatusNotifier notifier = new RecordingBetStatusNotifier(transactions);
+    private final RecordFundsOutcomeService service =
+            new RecordFundsOutcomeService(bets, acceptedBets, notifier, transactions);
+
+    @BeforeEach
+    void pendingBet() {
+        transactions.register(bets, acceptedBets);
+        bets.put(Bet.restore(BET, UUID.randomUUID(), UUID.randomUUID(), MatchResult.HOME_WIN, new BigDecimal("50"),
+                new BigDecimal("2.10"), BetStatus.PENDING, Optional.empty(), NOW));
+    }
+
+    private Bet stored() {
+        return bets.findById(BET).orElseThrow();
+    }
+
+    // --- Accepted ---
+
+    @Test
+    void fundsReservedAcceptsTheBetRecordsBetAcceptedAndNotifiesAfterCommit() {
+        service.fundsReserved(BET);
+
+        assertThat(stored().status()).isEqualTo(BetStatus.ACCEPTED);
+        assertThat(bets.updates).isEqualTo(1);
+        assertThat(acceptedBets.recorded()).singleElement().satisfies(recorded -> {
+            assertThat(recorded.bet()).isEqualTo(stored());
+            assertThat(recorded.inTransaction()).isTrue();
+        });
+        assertThat(notifier.notifications()).singleElement().satisfies(notification -> {
+            assertThat(notification.bet().status()).isEqualTo(BetStatus.ACCEPTED);
+            assertThat(notification.afterCommit()).isTrue();
+        });
+        assertThat(transactions.committed).isEqualTo(1);
+    }
+
+    // --- Rejected ---
+
+    @Test
+    void fundsRejectedRejectsWithReasonWithoutBetAccepted() {
+        service.fundsRejected(BET, RejectionReason.INSUFFICIENT_FUNDS);
+
+        assertThat(stored().status()).isEqualTo(BetStatus.REJECTED);
+        assertThat(stored().rejectionReason()).contains(RejectionReason.INSUFFICIENT_FUNDS);
+        assertThat(acceptedBets.recorded()).isEmpty();
+        assertThat(notifier.notifications()).singleElement()
+                .satisfies(n -> assertThat(n.bet().rejectionReason()).contains(RejectionReason.INSUFFICIENT_FUNDS));
+    }
+
+    // --- Repeats and contradictions ---
+
+    @Test
+    void duplicateFundsReservedChangesNothing() {
+        service.fundsReserved(BET);
+
+        service.fundsReserved(BET);
+
+        assertThat(bets.updates).isEqualTo(1);
+        assertThat(acceptedBets.recorded()).hasSize(1);
+        assertThat(notifier.notifications()).hasSize(1);
+    }
+
+    @Test
+    void duplicateFundsRejectedChangesNothing() {
+        service.fundsRejected(BET, RejectionReason.INSUFFICIENT_FUNDS);
+
+        service.fundsRejected(BET, RejectionReason.INSUFFICIENT_FUNDS);
+
+        assertThat(bets.updates).isEqualTo(1);
+        assertThat(notifier.notifications()).hasSize(1);
+    }
+
+    @Test
+    void contradictingOutcomeIsIgnored() {
+        service.fundsRejected(BET, RejectionReason.INSUFFICIENT_FUNDS);
+
+        service.fundsReserved(BET);
+
+        assertThat(stored().status()).isEqualTo(BetStatus.REJECTED);
+        assertThat(acceptedBets.recorded()).isEmpty();
+        assertThat(bets.updates).isEqualTo(1);
+        assertThat(notifier.notifications()).hasSize(1);
+    }
+
+    @Test
+    void contradictingRejectionOfAnAcceptedBetIsIgnored() {
+        service.fundsReserved(BET);
+
+        service.fundsRejected(BET, RejectionReason.WALLET_NOT_FOUND);
+
+        assertThat(stored().status()).isEqualTo(BetStatus.ACCEPTED);
+        assertThat(stored().rejectionReason()).isEmpty();
+    }
+
+    // --- Unknown bet ---
+
+    @Test
+    void unknownBetIsReportedAndChangesNothing() {
+        UUID unknown = UUID.randomUUID();
+
+        assertThatThrownBy(() -> service.fundsReserved(unknown))
+                .isInstanceOfSatisfying(UnknownBetException.class, e -> assertThat(e.betId()).isEqualTo(unknown))
+                .hasMessageContaining(unknown.toString());
+        assertThat(bets.updates).isZero();
+        assertThat(notifier.notifications()).isEmpty();
+    }
+
+    // --- Atomicity and notifier failures ---
+
+    @Test
+    void failingBetAcceptedLeavesTheBetPendingAndNotifiesNoOne() {
+        acceptedBets.failure = new IllegalStateException("outbox down");
+
+        assertThatThrownBy(() -> service.fundsReserved(BET)).hasMessage("outbox down");
+
+        assertThat(stored().status()).isEqualTo(BetStatus.PENDING);
+        assertThat(notifier.notifications()).isEmpty();
+        assertThat(transactions.rolledBack).isEqualTo(1);
+    }
+
+    @Test
+    void failingNotifierNeverFailsTheDecision() {
+        notifier.failure = new IllegalStateException("stream broken");
+
+        service.fundsReserved(BET);
+
+        assertThat(stored().status()).isEqualTo(BetStatus.ACCEPTED);
+        assertThat(acceptedBets.recorded()).hasSize(1);
+    }
+}

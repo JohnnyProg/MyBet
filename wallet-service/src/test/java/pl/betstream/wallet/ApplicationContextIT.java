@@ -12,11 +12,13 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import org.apache.kafka.clients.admin.TopicDescription;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
@@ -28,6 +30,8 @@ import org.springframework.http.HttpHeaders;
 import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.kafka.core.KafkaAdmin;
+import org.springframework.kafka.core.ProducerFactory;
 import org.springframework.test.web.servlet.MockMvc;
 
 /** The full application context against Kafka, PostgreSQL and Redis started by Testcontainers. */
@@ -44,6 +48,29 @@ class ApplicationContextIT {
 
     @Autowired
     private JdbcTemplate jdbc;
+
+    @Autowired
+    private KafkaAdmin kafkaAdmin;
+
+    @Autowired
+    private ProducerFactory<?, ?> producerFactory;
+
+    @Test
+    void fundsTopicsAreCreatedWithThreePartitions() {
+        Map<String, TopicDescription> topics =
+                kafkaAdmin.describeTopics("wallet.funds-reserved", "wallet.funds-rejected");
+
+        assertThat(topics).containsOnlyKeys("wallet.funds-reserved", "wallet.funds-rejected");
+        assertThat(topics.values()).allSatisfy(topic -> assertThat(topic.partitions()).hasSize(3));
+    }
+
+    @Test
+    void producerWaitsForAllReplicasAndIsIdempotent() {
+        assertThat(producerFactory.getConfigurationProperties())
+                .containsEntry("acks", "all")
+                .containsEntry("enable.idempotence", true)
+                .containsEntry("delivery.timeout.ms", 5_000);
+    }
 
     @Test
     void contextStartsAndReportsHealthUp() throws Exception {

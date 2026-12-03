@@ -2,12 +2,14 @@ package pl.betstream.bet.adapters.outbound.persistence;
 
 import jakarta.persistence.EntityExistsException;
 import jakarta.persistence.EntityManager;
+import jakarta.persistence.OptimisticLockException;
 import jakarta.persistence.PersistenceContext;
 import jakarta.persistence.PersistenceException;
 import java.util.List;
 import java.util.Optional;
 import java.util.UUID;
 import org.hibernate.exception.ConstraintViolationException;
+import org.springframework.orm.ObjectOptimisticLockingFailureException;
 import org.springframework.stereotype.Repository;
 import org.springframework.transaction.annotation.Transactional;
 import pl.betstream.bet.adapters.outbound.outbox.BetPlacedEventMapper;
@@ -64,6 +66,27 @@ public class JpaPlacedBets implements PlacedBets {
                 throw new BetAlreadyExistsException(bet.id(), e);
             }
             throw e;
+        }
+    }
+
+    /**
+     * Updates the managed row (the one this transaction read with {@link #findById}, or a fresh
+     * one); the {@code @Version} check of the flush fails if another transaction changed the bet in
+     * between. Flushed at once so a conflict surfaces here, as Spring's
+     * {@link ObjectOptimisticLockingFailureException}.
+     */
+    @Override
+    @Transactional
+    public void updateStatus(Bet bet) {
+        BetEntity entity = entityManager.find(BetEntity.class, bet.id());
+        if (entity == null) {
+            throw new IllegalStateException("bet " + bet.id() + " does not exist");
+        }
+        entity.applyStatus(bet);
+        try {
+            entityManager.flush();
+        } catch (OptimisticLockException e) {
+            throw new ObjectOptimisticLockingFailureException(BetEntity.class, bet.id(), e);
         }
     }
 

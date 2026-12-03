@@ -23,11 +23,14 @@ import org.springframework.http.MediaType;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import pl.betstream.bet.application.ServiceUnavailableException;
+import pl.betstream.bet.application.port.out.AcceptedBets;
+import pl.betstream.bet.application.port.out.BetStatusNotifier;
 import pl.betstream.bet.application.port.out.IdempotencyStore;
 import pl.betstream.bet.application.port.out.MatchRepository;
 import pl.betstream.bet.application.port.out.OddsCache;
 import pl.betstream.bet.application.port.out.PlacedBets;
 import pl.betstream.bet.application.port.out.RateLimiter;
+import pl.betstream.bet.application.port.out.Transactions;
 import pl.betstream.bet.config.ApplicationConfig;
 import pl.betstream.bet.domain.Match;
 import pl.betstream.bet.domain.MatchResult;
@@ -58,6 +61,15 @@ class MatchControllerTest {
 
     @MockitoBean
     private PlacedBets placedBets;
+
+    @MockitoBean
+    private AcceptedBets acceptedBets;
+
+    @MockitoBean
+    private BetStatusNotifier betStatusNotifier;
+
+    @MockitoBean
+    private Transactions transactions;
 
     private static final UUID MATCH = UUID.fromString("0c7d2e5a-3b9f-4c11-8e2d-6a5b4c3d2e1f");
 

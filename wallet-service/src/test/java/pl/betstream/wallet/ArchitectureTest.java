@@ -23,4 +23,24 @@ class ArchitectureTest {
             .that().resideInAPackage("..domain..")
             .should().dependOnClassesThat().resideInAnyPackage("..application..", "..adapters..")
             .because("dependencies point inwards: adapters -> application -> domain");
+
+    @ArchTest
+    static final ArchRule applicationDoesNotDependOnAdapters = noClasses()
+            .that().resideInAPackage("..application..")
+            .should().dependOnClassesThat().resideInAPackage("..adapters..")
+            .because("dependencies point inwards: adapters -> application -> domain");
+
+    /** Contract types (common-events) enter wallet-service only at its adapters (design D3). */
+    @ArchTest
+    static final ArchRule coreDoesNotDependOnEventContracts = noClasses()
+            .that().resideInAnyPackage("..domain..", "..application..")
+            .should().dependOnClassesThat().resideInAPackage("pl.betstream.events..")
+            .because("Kafka payloads are built and read in the adapters; the core uses its own types");
+
+    @ArchTest
+    static final ArchRule applicationIsFrameworkFree = noClasses()
+            .that().resideInAPackage("..application..")
+            .should().dependOnClassesThat().resideInAnyPackage(
+                    "org.springframework..", "jakarta.persistence..", "org.apache.kafka..")
+            .because("use cases are plain Java, wired in config.ApplicationConfig");
 }

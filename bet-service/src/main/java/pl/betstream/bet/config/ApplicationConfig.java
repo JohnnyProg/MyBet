@@ -9,6 +9,10 @@ import pl.betstream.bet.application.GetBetService;
 import pl.betstream.bet.application.GetOddsService;
 import pl.betstream.bet.application.ListUserBetsService;
 import pl.betstream.bet.application.PlaceBetService;
+import pl.betstream.bet.application.RecordFundsOutcomeService;
+import pl.betstream.bet.application.port.out.AcceptedBets;
+import pl.betstream.bet.application.port.out.BetStatusNotifier;
+import pl.betstream.bet.application.port.out.Transactions;
 import pl.betstream.bet.application.ListMatchesService;
 import pl.betstream.bet.application.RecordMatchEventService;
 import pl.betstream.bet.application.UpdateOddsService;
@@ -55,8 +59,14 @@ public class ApplicationConfig {
 
     @Bean
     PlaceBetService placeBetService(RateLimiter rateLimiter, IdempotencyStore idempotency, MatchRepository matches,
-            OddsCache oddsCache, PlacedBets placedBets, Clock clock) {
-        return new PlaceBetService(rateLimiter, idempotency, matches, oddsCache, placedBets, clock);
+            OddsCache oddsCache, PlacedBets placedBets, BetStatusNotifier notifier, Clock clock) {
+        return new PlaceBetService(rateLimiter, idempotency, matches, oddsCache, placedBets, notifier, clock);
+    }
+
+    @Bean
+    RecordFundsOutcomeService recordFundsOutcomeService(PlacedBets placedBets, AcceptedBets acceptedBets,
+            BetStatusNotifier notifier, Transactions transactions) {
+        return new RecordFundsOutcomeService(placedBets, acceptedBets, notifier, transactions);
     }
 
     @Bean

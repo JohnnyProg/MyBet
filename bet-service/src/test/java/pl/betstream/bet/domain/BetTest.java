@@ -132,7 +132,7 @@ class BetTest {
     @Test
     void restoreKeepsValuesAtScaleTwo() {
         Bet bet = Bet.restore(BET_ID, USER_ID, MATCH_ID, MatchResult.DRAW, new BigDecimal("12.5"),
-                new BigDecimal("3.4"), BetStatus.PENDING, NOW);
+                new BigDecimal("3.4"), BetStatus.PENDING, Optional.empty(), NOW);
 
         assertThat(bet.stake()).isEqualTo(new BigDecimal("12.50"));
         assertThat(bet.odds()).isEqualTo(new BigDecimal("3.40"));
@@ -142,11 +142,110 @@ class BetTest {
     @Test
     void restoreRejectsInvalidValues() {
         assertThatThrownBy(() -> Bet.restore(BET_ID, USER_ID, MATCH_ID, MatchResult.DRAW, BigDecimal.ZERO,
-                new BigDecimal("3.40"), BetStatus.PENDING, NOW)).isInstanceOf(IllegalArgumentException.class);
+                new BigDecimal("3.40"), BetStatus.PENDING, Optional.empty(), NOW))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> Bet.restore(BET_ID, USER_ID, MATCH_ID, MatchResult.DRAW, BigDecimal.TEN,
-                new BigDecimal("1.00"), BetStatus.PENDING, NOW)).isInstanceOf(IllegalArgumentException.class);
+                new BigDecimal("1.00"), BetStatus.PENDING, Optional.empty(), NOW))
+                .isInstanceOf(IllegalArgumentException.class);
         assertThatThrownBy(() -> Bet.restore(BET_ID, null, MATCH_ID, MatchResult.DRAW, BigDecimal.TEN,
-                new BigDecimal("3.40"), BetStatus.PENDING, NOW)).isInstanceOf(NullPointerException.class)
+                new BigDecimal("3.40"), BetStatus.PENDING, Optional.empty(), NOW))
+                .isInstanceOf(NullPointerException.class)
                 .hasMessageStartingWith("userId");
+    }
+
+    // --- Decisions ---
+
+    private static Bet stored(BetStatus status, Optional<RejectionReason> reason) {
+        return Bet.restore(BET_ID, USER_ID, MATCH_ID, MatchResult.HOME_WIN, new BigDecimal("50"),
+                new BigDecimal("2.10"), status, reason, NOW);
+    }
+
+    private static Bet pending() {
+        return stored(BetStatus.PENDING, Optional.empty());
+    }
+
+    @Test
+    void pendingBetIsAccepted() {
+        Bet pending = pending();
+
+        Bet accepted = pending.accept();
+
+        assertThat(accepted).isNotSameAs(pending);
+        assertThat(accepted.status()).isEqualTo(BetStatus.ACCEPTED);
+        assertThat(accepted.rejectionReason()).isEmpty();
+        assertThat(accepted).usingRecursiveComparison().ignoringFields("status").isEqualTo(pending);
+        assertThat(pending.status()).as("the original is unchanged").isEqualTo(BetStatus.PENDING);
+    }
+
+    @ParameterizedTest
+    @EnumSource(RejectionReason.class)
+    void pendingBetIsRejectedWithItsReason(RejectionReason reason) {
+        Bet rejected = pending().reject(reason);
+
+        assertThat(rejected.status()).isEqualTo(BetStatus.REJECTED);
+        assertThat(rejected.rejectionReason()).contains(reason);
+        assertThat(rejected.stake()).isEqualTo(new BigDecimal("50.00"));
+    }
+
+    @Test
+    void repeatedAcceptReturnsTheSameInstance() {
+        Bet accepted = pending().accept();
+
+        assertThat(accepted.accept()).isSameAs(accepted);
+    }
+
+    @Test
+    void repeatedRejectReturnsTheSameInstanceKeepingTheFirstReason() {
+        Bet rejected = pending().reject(RejectionReason.INSUFFICIENT_FUNDS);
+
+        assertThat(rejected.reject(RejectionReason.INSUFFICIENT_FUNDS)).isSameAs(rejected);
+        assertThat(rejected.reject(RejectionReason.WALLET_NOT_FOUND)).isSameAs(rejected);
+    }
+
+    @Test
+    void acceptingARejectedBetIsRefused() {
+        Bet rejected = pending().reject(RejectionReason.INSUFFICIENT_FUNDS);
+
+        assertThatThrownBy(rejected::accept)
+                .isInstanceOfSatisfying(BetAlreadyDecidedException.class, e -> {
+                    assertThat(e.betId()).isEqualTo(BET_ID);
+                    assertThat(e.current()).isEqualTo(BetStatus.REJECTED);
+                    assertThat(e.requested()).isEqualTo(BetStatus.ACCEPTED);
+                })
+                .hasMessageContaining(BET_ID.toString());
+    }
+
+    @Test
+    void rejectingAnAcceptedBetIsRefused() {
+        Bet accepted = pending().accept();
+
+        assertThatThrownBy(() -> accepted.reject(RejectionReason.INSUFFICIENT_FUNDS))
+                .isInstanceOfSatisfying(BetAlreadyDecidedException.class, e -> {
+                    assertThat(e.current()).isEqualTo(BetStatus.ACCEPTED);
+                    assertThat(e.requested()).isEqualTo(BetStatus.REJECTED);
+                });
+    }
+
+    @Test
+    void rejectRequiresAReason() {
+        assertThatThrownBy(() -> pending().reject(null)).isInstanceOf(NullPointerException.class);
+    }
+
+    @Test
+    void restoreKeepsTheReasonOfARejectedBet() {
+        Bet rejected = stored(BetStatus.REJECTED, Optional.of(RejectionReason.WALLET_NOT_FOUND));
+
+        assertThat(rejected.rejectionReason()).contains(RejectionReason.WALLET_NOT_FOUND);
+    }
+
+    @Test
+    void restoreRequiresAReasonExactlyForRejectedBets() {
+        assertThatThrownBy(() -> stored(BetStatus.REJECTED, Optional.empty()))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("rejectionReason");
+        assertThatThrownBy(() -> stored(BetStatus.ACCEPTED, Optional.of(RejectionReason.INSUFFICIENT_FUNDS)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("rejectionReason");
+        assertThatThrownBy(() -> stored(BetStatus.PENDING, Optional.of(RejectionReason.INSUFFICIENT_FUNDS)))
+                .isInstanceOf(IllegalArgumentException.class).hasMessageStartingWith("rejectionReason");
+        assertThatThrownBy(() -> stored(BetStatus.PENDING, null)).isInstanceOf(NullPointerException.class);
     }
 }

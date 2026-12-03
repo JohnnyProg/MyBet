@@ -3,21 +3,36 @@ package pl.betstream.wallet.adapters.outbound.persistence;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.doThrow;
+
 import java.math.BigDecimal;
+import java.time.Clock;
 import java.time.Instant;
+import java.time.ZoneOffset;
+import java.util.Map;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.autoconfigure.jdbc.AutoConfigureTestDatabase;
 import org.springframework.boot.test.autoconfigure.orm.jpa.DataJpaTest;
+import org.springframework.boot.test.context.TestConfiguration;
+import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Import;
 import org.springframework.dao.DataAccessException;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.test.context.bean.override.mockito.MockitoSpyBean;
 import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
+import pl.betstream.events.EventJson;
+import pl.betstream.events.WalletFundsRejectedEvent;
+import pl.betstream.events.WalletFundsReservedEvent;
 import pl.betstream.wallet.TestcontainersConfiguration;
+import pl.betstream.wallet.adapters.outbound.outbox.OutboxFundsOutcomes;
+import pl.betstream.wallet.application.ReserveFundsService;
+import pl.betstream.wallet.application.port.in.ReserveFunds;
 import pl.betstream.wallet.application.ConcurrentWalletUpdateException;
 import pl.betstream.wallet.application.port.out.LedgerEntryAlreadyExistsException;
 import pl.betstream.wallet.domain.LedgerEntry;
@@ -30,10 +45,25 @@ import pl.betstream.wallet.domain.Wallet;
 @DataJpaTest
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
-@Import({TestcontainersConfiguration.Postgres.class, JpaWallets.class, JpaLedger.class, SpringTransactions.class})
+@Import({TestcontainersConfiguration.Postgres.class, JpaWallets.class, JpaLedger.class, SpringTransactions.class,
+        OutboxFundsOutcomes.class, WalletPersistenceIT.FixedClock.class})
 class WalletPersistenceIT {
 
     private static final Instant NOW = Instant.parse("2026-12-03T12:00:00Z");
+
+    @TestConfiguration(proxyBeanMethods = false)
+    static class FixedClock {
+        @Bean
+        Clock clock() {
+            return Clock.fixed(NOW, ZoneOffset.UTC);
+        }
+    }
+
+    @MockitoSpyBean
+    private SpringDataOutboxRepository outbox;
+
+    @Autowired
+    private OutboxFundsOutcomes outcomes;
 
     @Autowired
     private JdbcTemplate jdbc;
@@ -291,6 +321,89 @@ class WalletPersistenceIT {
                 .isInstanceOfSatisfying(LedgerEntryAlreadyExistsException.class,
                         e -> assertThat(e.entryId()).isEqualTo(id));
         assertThat(count("transactions")).isEqualTo(1);
+    }
+
+    // --- Reservation: wallet, ledger and outbox in one transaction ---
+
+    private ReserveFundsService reserveFunds() {
+        return new ReserveFundsService(wallets, ledger, outcomes, transactions, Clock.fixed(NOW, ZoneOffset.UTC));
+    }
+
+    private UUID walletWith(String available) {
+        UUID user = UUID.randomUUID();
+        transactions.inTransaction(() -> {
+            wallets.openIfMissing(user, NOW);
+            wallets.save(wallets.find(user).orElseThrow().deposit(new BigDecimal(available)));
+            ledger.append(LedgerEntry.deposit(UUID.randomUUID(), user, new BigDecimal(available), NOW));
+            return null;
+        });
+        return user;
+    }
+
+    @Test
+    void reservationWritesWalletLedgerAndOnePendingOutboxRow() {
+        UUID user = walletWith("100");
+        UUID bet = UUID.randomUUID();
+
+        assertThat(reserveFunds().reserve(bet, user, new BigDecimal("30"))).isEqualTo(ReserveFunds.Outcome.RESERVED);
+
+        Wallet wallet = wallets.find(user).orElseThrow();
+        assertThat(wallet.available()).isEqualTo(new BigDecimal("70.00"));
+        assertThat(wallet.reserved()).isEqualTo(new BigDecimal("30.00"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM transactions WHERE type = 'RESERVE' AND bet_id = ?",
+                Integer.class, bet)).isEqualTo(1);
+        assertThat(count("outbox")).isEqualTo(1);
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM outbox");
+        assertThat(row.get("aggregate_id")).isEqualTo(bet);
+        assertThat(row.get("topic")).isEqualTo("wallet.funds-reserved");
+        assertThat(row.get("message_key")).isEqualTo(bet.toString());
+        assertThat(row.get("status")).isEqualTo("PENDING");
+        WalletFundsReservedEvent event = EventJson.read((String) row.get("payload"), WalletFundsReservedEvent.class);
+        assertThat(event.eventId()).isEqualTo(row.get("id"));
+        assertThat(event.betId()).isEqualTo(bet);
+        assertThat(event.userId()).isEqualTo(user);
+        assertThat(event.amount()).isEqualTo(new BigDecimal("30.00"));
+        assertThat(event.occurredAt()).isEqualTo(NOW);
+    }
+
+    @Test
+    void rejectionWritesOnlyAPendingOutboxRow() {
+        UUID user = walletWith("20");
+        UUID bet = UUID.randomUUID();
+
+        assertThat(reserveFunds().reserve(bet, user, new BigDecimal("30")))
+                .isEqualTo(ReserveFunds.Outcome.REJECTED_INSUFFICIENT_FUNDS);
+
+        assertThat(wallets.find(user).orElseThrow().available()).isEqualTo(new BigDecimal("20.00"));
+        assertThat(jdbc.queryForObject("SELECT count(*) FROM transactions WHERE type = 'RESERVE'", Integer.class))
+                .isZero();
+        Map<String, Object> row = jdbc.queryForMap("SELECT * FROM outbox");
+        assertThat(row.get("topic")).isEqualTo("wallet.funds-rejected");
+        assertThat(row.get("message_key")).isEqualTo(bet.toString());
+        WalletFundsRejectedEvent event = EventJson.read((String) row.get("payload"), WalletFundsRejectedEvent.class);
+        assertThat(event.reason()).isEqualTo("INSUFFICIENT_FUNDS");
+        assertThat(event.amount()).isEqualTo(new BigDecimal("30.00"));
+    }
+
+    @Test
+    void outboxFailureRollsBackWalletAndLedger() {
+        UUID user = walletWith("100");
+        UUID bet = UUID.randomUUID();
+        doThrow(new IllegalStateException("outbox down")).when(outbox).save(any(OutboxEntity.class));
+
+        assertThatThrownBy(() -> reserveFunds().reserve(bet, user, new BigDecimal("30"))).hasMessage("outbox down");
+
+        Wallet wallet = wallets.find(user).orElseThrow();
+        assertThat(wallet.available()).isEqualTo(new BigDecimal("100.00"));
+        assertThat(wallet.reserved()).isEqualTo(new BigDecimal("0.00"));
+        assertThat(ledger.hasReservation(bet)).isFalse();
+        assertThat(count("outbox")).isZero();
+    }
+
+    @Test
+    void outcomesOutsideATransactionAreRefused() {
+        assertThatThrownBy(() -> outcomes.reserved(UUID.randomUUID(), UUID.randomUUID(), BigDecimal.TEN))
+                .isInstanceOf(org.springframework.transaction.IllegalTransactionStateException.class);
     }
 
     private static void join(Thread thread) {

@@ -54,3 +54,12 @@ betstream:
       ttl: 24h
       # How long a deposit in progress holds its key (a crashed request releases it after this).
       in-progress-ttl: 30s
+  outbox:
+    # Publish pending outbox records to Kafka (switch off to inspect them in the table).
+    enabled: true
+    # Pause between two relay runs.
+    poll-interval: 500ms
+    # Most records published per run.
+    batch-size: 100
+    # How long one send may wait for Kafka's acknowledgement before the run stops.
+    send-timeout: 5s

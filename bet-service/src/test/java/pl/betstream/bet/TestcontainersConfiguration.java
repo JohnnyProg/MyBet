@@ -49,7 +49,8 @@ public class TestcontainersConfiguration {
 
     /**
      * Kafka like the Compose stack: no automatic topic creation. In production odds-feed creates the
-     * topics; here the same definitions are declared so they exist before the listeners start.
+     * match and odds topics and wallet-service the wallet topics; here the same definitions are
+     * declared so they exist before the listeners start.
      */
     @TestConfiguration(proxyBeanMethods = false)
     public static class Kafka {
@@ -68,6 +69,16 @@ public class TestcontainersConfiguration {
         @Bean
         NewTopic oddsUpdatedTopic() {
             return TopicBuilder.name(Topics.ODDS_UPDATED).partitions(3).replicas(1).build();
+        }
+
+        @Bean
+        NewTopic walletFundsReservedTopic() {
+            return TopicBuilder.name(Topics.WALLET_FUNDS_RESERVED).partitions(3).replicas(1).build();
+        }
+
+        @Bean
+        NewTopic walletFundsRejectedTopic() {
+            return TopicBuilder.name(Topics.WALLET_FUNDS_REJECTED).partitions(3).replicas(1).build();
         }
     }
 }

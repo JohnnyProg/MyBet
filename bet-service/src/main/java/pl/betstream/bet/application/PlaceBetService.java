@@ -14,6 +14,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import pl.betstream.bet.application.port.in.PlaceBet;
 import pl.betstream.bet.application.port.out.BetAlreadyExistsException;
+import pl.betstream.bet.application.port.out.BetStatusNotifier;
 import pl.betstream.bet.application.port.out.IdempotencyStore;
 import pl.betstream.bet.application.port.out.IdempotencyStore.Claimed;
 import pl.betstream.bet.application.port.out.IdempotencyStore.Completed;
@@ -33,6 +34,8 @@ import pl.betstream.bet.domain.Odds;
  * complete the claim. Any failure after the claim releases it, so a refused request can be retried
  * with the same key.
  *
+ * <p>A newly stored bet is announced to live clients ({@link BetStatusNotifier}); a replay is not.
+ *
  * <p>The bet id is derived from the idempotency key, so even when the key is lost from the store
  * (expired claim after a crash, Redis restart) a retry cannot create a second bet: its insert hits
  * the primary key and the stored bet is replayed.
@@ -47,15 +50,17 @@ public class PlaceBetService implements PlaceBet {
     private final MatchRepository matches;
     private final OddsCache oddsCache;
     private final PlacedBets placedBets;
+    private final BetStatusNotifier notifier;
     private final Clock clock;
 
     public PlaceBetService(RateLimiter rateLimiter, IdempotencyStore idempotency, MatchRepository matches,
-            OddsCache oddsCache, PlacedBets placedBets, Clock clock) {
+            OddsCache oddsCache, PlacedBets placedBets, BetStatusNotifier notifier, Clock clock) {
         this.rateLimiter = Objects.requireNonNull(rateLimiter, "rateLimiter must not be null");
         this.idempotency = Objects.requireNonNull(idempotency, "idempotency must not be null");
         this.matches = Objects.requireNonNull(matches, "matches must not be null");
         this.oddsCache = Objects.requireNonNull(oddsCache, "oddsCache must not be null");
         this.placedBets = Objects.requireNonNull(placedBets, "placedBets must not be null");
+        this.notifier = Objects.requireNonNull(notifier, "notifier must not be null");
         this.clock = Objects.requireNonNull(clock, "clock must not be null");
     }
 
@@ -95,10 +100,11 @@ public class PlaceBetService implements PlaceBet {
                 command.stake(), command.expectedOdds(), odds, clock.instant());
         try {
             placedBets.add(bet);
-            return new PlacementResult(bet.id(), bet.status());
         } catch (BetAlreadyExistsException e) {
             return replayStored(command, bet, e);
         }
+        Notifications.send(notifier, bet);
+        return new PlacementResult(bet.id(), bet.status());
     }
 
     /** The key was lost but the bet it created exists: replay it if it is the same bet. */

@@ -9,12 +9,14 @@ import jakarta.persistence.Table;
 import jakarta.persistence.Version;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import pl.betstream.bet.domain.Bet;
 import pl.betstream.bet.domain.BetStatus;
 import pl.betstream.bet.domain.MatchResult;
+import pl.betstream.bet.domain.RejectionReason;
 
-/** Row of {@code bets} (migration V2). Mapped to and from {@link Bet}; JPA stays out of the domain. */
+/** Row of {@code bets} (migrations V2, V3). Mapped to and from {@link Bet}; JPA stays out of the domain. */
 @Entity
 @Table(name = "bets")
 public class BetEntity {
@@ -42,10 +44,15 @@ public class BetEntity {
     @Column(nullable = false, length = 16)
     private BetStatus status;
 
+    /** Set exactly when {@code status} is {@code REJECTED}. */
+    @Enumerated(EnumType.STRING)
+    @Column(name = "rejection_reason", length = 32)
+    private RejectionReason rejectionReason;
+
     @Column(name = "created_at", nullable = false)
     private Instant createdAt;
 
-    /** Optimistic lock for status changes (Stage 4); inserts start at 0. */
+    /** Optimistic lock: two decisions on one bet never overwrite each other; inserts start at 0. */
     @Version
     @Column(nullable = false)
     private long version;
@@ -63,11 +70,19 @@ public class BetEntity {
         entity.stake = bet.stake();
         entity.odds = bet.odds();
         entity.status = bet.status();
+        entity.rejectionReason = bet.rejectionReason().orElse(null);
         entity.createdAt = bet.createdAt();
         return entity;
     }
 
+    /** Copies the decision of {@code bet}; the version is left to JPA. */
+    void applyStatus(Bet bet) {
+        this.status = bet.status();
+        this.rejectionReason = bet.rejectionReason().orElse(null);
+    }
+
     Bet toDomain() {
-        return Bet.restore(id, userId, matchId, MatchResult.fromCode(selection), stake, odds, status, createdAt);
+        return Bet.restore(id, userId, matchId, MatchResult.fromCode(selection), stake, odds, status,
+                Optional.ofNullable(rejectionReason), createdAt);
     }
 }

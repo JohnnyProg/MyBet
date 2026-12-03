@@ -5,6 +5,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import pl.betstream.bet.domain.Bet;
@@ -23,7 +24,7 @@ class BetQueryServicesTest {
 
     private Bet store(UUID user, String createdAt) {
         Bet bet = Bet.restore(UUID.randomUUID(), user, UUID.randomUUID(), MatchResult.HOME_WIN, new BigDecimal("50"),
-                new BigDecimal("2.10"), BetStatus.PENDING, Instant.parse(createdAt));
+                new BigDecimal("2.10"), BetStatus.PENDING, Optional.empty(), Instant.parse(createdAt));
         placedBets.add(bet);
         return bet;
     }
