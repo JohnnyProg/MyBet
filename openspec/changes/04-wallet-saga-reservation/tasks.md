@@ -8,8 +8,8 @@
 
 ## 2. wallet-service: domain
 
-- [ ] 2.1 Add `Money` (amount > 0, ≤ 2 decimals, scale 2; deposit cap 1 000 000.00), `Wallet` (`open`, `deposit`, `reserve`, version carried) and `InsufficientFundsException`, `WalletNotFoundException` (design D3); verify `WalletTest` covers open → 0/0, deposit, reserve of a part and of exactly `available`, insufficient funds leaving the wallet unchanged, and each invalid amount
-- [ ] 2.2 Add `LedgerEntryType` and `LedgerEntry` (`deposit` without bet id, `reservation` with bet id); verify `LedgerEntryTest` covers both factories and amount rules, and `ArchitectureTest` passes with `allowEmptyShould` removed from the domain rules
+- [x] 2.1 Add `Money` (amount > 0, ≤ 2 decimals, scale 2; deposit cap 1 000 000.00), `Wallet` (`open`, `deposit`, `reserve`, version carried) and `InsufficientFundsException`, `WalletNotFoundException` (design D3); verify `WalletTest` covers open → 0/0, deposit, reserve of a part and of exactly `available`, insufficient funds leaving the wallet unchanged, and each invalid amount
+- [x] 2.2 Add `LedgerEntryType` and `LedgerEntry` (`deposit` without bet id, `reservation` with bet id); verify `LedgerEntryTest` covers both factories and amount rules, and `ArchitectureTest` passes with `allowEmptyShould` removed from the domain rules
 
 ## 3. wallet-service: build and persistence
 

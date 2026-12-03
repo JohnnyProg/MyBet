@@ -16,14 +16,11 @@ class ArchitectureTest {
             .that().resideInAPackage("..domain..")
             .should().dependOnClassesThat().resideInAnyPackage(
                     "org.springframework..", "jakarta.persistence..", "org.apache.kafka..")
-            .because("domain must not depend on Spring, JPA or Kafka")
-            // The skeleton's domain package is still empty.
-            .allowEmptyShould(true);
+            .because("domain must not depend on Spring, JPA or Kafka");
 
     @ArchTest
     static final ArchRule domainDoesNotDependOnOuterLayers = noClasses()
             .that().resideInAPackage("..domain..")
             .should().dependOnClassesThat().resideInAnyPackage("..application..", "..adapters..")
-            .because("dependencies point inwards: adapters -> application -> domain")
-            .allowEmptyShould(true);
+            .because("dependencies point inwards: adapters -> application -> domain");
 }
