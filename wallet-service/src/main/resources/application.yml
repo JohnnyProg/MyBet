@@ -17,6 +17,9 @@ spring:
   kafka:
     # The local Compose stack; override with SPRING_KAFKA_BOOTSTRAP_SERVERS.
     bootstrap-servers: localhost:9092
+    # traceparent headers on every sent record (Stage 7); listeners continue the sender's trace.
+    template:
+      observation-enabled: true
     consumer:
       group-id: wallet-service
       # First start: read bet.placed from the earliest retained event.
@@ -25,6 +28,7 @@ spring:
       key-deserializer: org.apache.kafka.common.serialization.StringDeserializer
       value-deserializer: org.apache.kafka.common.serialization.StringDeserializer
     listener:
+      observation-enabled: true
       # One thread per partition (bet.placed has 3).
       concurrency: 3
   mvc:
@@ -48,7 +52,30 @@ management:
   endpoints:
     web:
       exposure:
-        include: health
+        # prometheus: scraped by the Compose stack's Prometheus (Stage 7).
+        include: health,prometheus
+  metrics:
+    tags:
+      # Every metric names the service it comes from.
+      application: ${spring.application.name}
+    distribution:
+      percentiles-histogram:
+        # Buckets for p95 latency per endpoint (histogram_quantile in Grafana).
+        http.server.requests: true
+  tracing:
+    sampling:
+      # Local stack: keep every trace (override with MANAGEMENT_TRACING_SAMPLING_PROBABILITY).
+      probability: 1.0
+  otlp:
+    tracing:
+      # The collector's OTLP/HTTP port on the host; Compose sets MANAGEMENT_OTLP_TRACING_ENDPOINT to otel-collector.
+      # An unreachable collector only drops spans.
+      endpoint: http://localhost:4318/v1/traces
+  observations:
+    enable:
+      # Scheduled runs (outbox relay, simulator ticks) would each be a root trace every few hundred ms,
+      # and would become the parent of the spans the outbox relay restores (Stage 7 design D4).
+      tasks.scheduled: false
 
 betstream:
   kafka:

@@ -52,11 +52,11 @@ On its first start, bet-service SHALL read `match.events` from the earliest reta
 - **THEN** those matches appear in the catalog
 
 ### Requirement: Faulty events do not block the topic
-An event that cannot be read or applied SHALL be logged with its topic, partition and offset and then skipped after a bounded number of retries, and later events SHALL be processed normally.
+An event that cannot be read SHALL be published to `match.events.DLT` at once; an event that cannot be applied SHALL be published there after the configured retries. Later events SHALL be processed normally.
 
 #### Scenario: Malformed payload
 - **WHEN** a message that is not a valid `MatchEvent` is published to `match.events`, followed by a valid one
-- **THEN** the faulty message is logged and skipped, and the valid event is applied
+- **THEN** the faulty message is published to `match.events.DLT`, and the valid event is applied
 
 ### Requirement: List matches
 `GET /matches` SHALL return HTTP 200 with a JSON array of all stored matches. Each element has `id`, `homeTeam`, `awayTeam`, `kickoffAt`, `status` and `result` (`null` unless finished). Elements are ordered by `kickoffAt` ascending, then by `id`.

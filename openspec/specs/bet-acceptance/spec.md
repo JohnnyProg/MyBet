@@ -31,7 +31,7 @@ A bet's change to `ACCEPTED` and its `bet.accepted` record SHALL be stored toget
 - **THEN** B is still `PENDING` and the event is processed again
 
 ### Requirement: Decisions are final and repeat-safe
-Only a `PENDING` bet SHALL change status. A repeated outcome that matches the bet's current status SHALL change nothing and SHALL NOT record another `bet.accepted`. An outcome contradicting an already decided bet SHALL be logged and ignored.
+Only a `PENDING` bet SHALL change status. A repeated outcome (an event whose `eventId` was already processed, or an outcome that matches the bet's current status) SHALL change nothing, SHALL NOT record another `bet.accepted` and SHALL notify no live client. An outcome contradicting an already decided bet SHALL be logged and ignored.
 
 #### Scenario: Duplicate funds-reserved
 - **GIVEN** bet B is `ACCEPTED` and one `bet.accepted` record exists for it
@@ -44,12 +44,12 @@ Only a `PENDING` bet SHALL change status. A repeated outcome that matches the be
 - **THEN** B stays `REJECTED`, no `bet.accepted` record is written, and a warning naming B is logged
 
 ### Requirement: Unknown or unreadable wallet events are skipped
-A wallet outcome for a bet id that bet-service does not know, or a message whose payload cannot be read or violates the contract, SHALL be logged and skipped without changing any bet; later messages SHALL still be processed.
+A wallet outcome for a bet id that bet-service does not know, or a message whose payload cannot be read or violates the contract, SHALL be published to `<topic>.DLT` without retries and skipped, without changing any bet; later messages SHALL still be processed.
 
 #### Scenario: Unknown bet
 - **WHEN** a `wallet.funds-reserved` event for a bet id that does not exist is consumed
-- **THEN** no bet changes, a warning naming the id is logged, and the next message is processed
+- **THEN** no bet changes, the message is published to `wallet.funds-reserved.DLT`, and the next message is processed
 
 #### Scenario: Malformed payload
 - **WHEN** a message `not-json` arrives on `wallet.funds-rejected`
-- **THEN** it is skipped and later messages are processed
+- **THEN** it is published to `wallet.funds-rejected.DLT` and later messages are processed

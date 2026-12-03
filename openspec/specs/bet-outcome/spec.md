@@ -20,7 +20,7 @@ When bet-service consumes a `bet.settled` event for an `ACCEPTED` bet, it SHALL 
 - **THEN** `GET /bets/B` returns status `LOST` and payout 0.00
 
 ### Requirement: Only accepted bets are settled
-A settled bet SHALL never change again. A repeated `bet.settled` event SHALL be a no-op. An event with a contradicting outcome for a settled bet, or any `bet.settled` event for a `PENDING` or `REJECTED` bet, SHALL be logged and SHALL change nothing.
+A settled bet SHALL never change again. A repeated `bet.settled` event (by `eventId` or by the bet's current outcome) SHALL be a no-op. An event with a contradicting outcome for a settled bet, or any `bet.settled` event for a `PENDING` or `REJECTED` bet, SHALL be logged and SHALL change nothing. An event for a bet id bet-service does not know SHALL be published to `bet.settled.DLT` without retries.
 
 #### Scenario: Duplicate bet.settled
 - **GIVEN** bet B is `WON`
@@ -34,7 +34,7 @@ A settled bet SHALL never change again. A repeated `bet.settled` event SHALL be 
 
 #### Scenario: Unknown bet
 - **WHEN** a `bet.settled` event for a bet id bet-service does not know is consumed
-- **THEN** it is logged and skipped, and later events are still processed
+- **THEN** it is published to `bet.settled.DLT`, and later events are still processed
 
 ### Requirement: Settlement announced to live clients
 After a bet's change to `WON` or `LOST` is committed, clients of `GET /bets/stream` interested in that bet SHALL receive a `bet-status` event with the new status and payout. A repeated or ignored `bet.settled` event SHALL produce no stream event.

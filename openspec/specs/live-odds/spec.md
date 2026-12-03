@@ -7,7 +7,7 @@ Defines bet-service's live odds: the cache of the latest odds per match built fr
 ## Requirements
 
 ### Requirement: Latest odds cached per match
-bet-service SHALL consume `odds.updated` and keep, in Redis under key `odds:{matchId}`, the latest accepted odds for each match: market, the prices of `1`, `X` and `2`, version, and the event's `occurredAt`.
+bet-service SHALL consume `odds.updated` and keep, in Redis under key `odds:{matchId}`, the latest accepted odds for each match: market, the prices of `1`, `X` and `2`, version, and the event's `occurredAt`. Each applied event SHALL be recorded in `processed_events` of `bet_db`; when the odds cannot be written to Redis the record SHALL NOT be kept, so the event is retried.
 
 #### Scenario: First update
 - **WHEN** an `odds.updated` event with version 1 is consumed for a match without cached odds
@@ -43,7 +43,7 @@ The comparison with the cached version and the write of the new odds SHALL happe
 - **THEN** the cached odds have version 50 and exactly the prices of version 50
 
 ### Requirement: Get odds of a match
-`GET /matches/{id}/odds` SHALL return HTTP 200 with JSON `matchId`, `market`, `odds` (`1`, `X`, `2`), `version` and `updatedAt`. Odds come only from the cache: the request SHALL NOT query the database.
+`GET /matches/{id}/odds` SHALL return HTTP 200 with JSON `matchId`, `market`, `odds` (`1`, `X`, `2`), `version` and `updatedAt`. Odds come only from the cache: the request SHALL NOT query the database, and there is no database fallback. When Redis cannot be reached, the request SHALL be answered within a few seconds with HTTP 503, a `Retry-After` header and a problem-details body.
 
 #### Scenario: Odds available
 - **GIVEN** cached odds with version 17 and prices 2.10 / 3.40 / 3.00 for a match
@@ -54,6 +54,11 @@ The comparison with the cached version and the write of the new odds SHALL happe
 - **GIVEN** cached odds for a match and the database unreachable
 - **WHEN** a client calls `GET /matches/{id}/odds`
 - **THEN** the response is still HTTP 200 with the cached odds
+
+#### Scenario: Redis unavailable
+- **GIVEN** Redis is unreachable
+- **WHEN** a client calls `GET /matches/{id}/odds`
+- **THEN** the response is HTTP 503 with a `Retry-After` header within 5 seconds
 
 ### Requirement: Odds not found and invalid ids
 When no odds are cached for the requested match, `GET /matches/{id}/odds` SHALL return HTTP 404 with a problem-details JSON body. When `{id}` is not a UUID, it SHALL return HTTP 400 with a problem-details JSON body.
