@@ -1,0 +1,14 @@
+# Dashboards as code (Stage 7): every JSON file in infra/grafana/dashboards (mounted at
+# /var/lib/grafana/dashboards) is loaded into the "BetStream" folder. Edit the JSON, not the UI:
+# changes made in Grafana are not saved back, and the file is re-read every 30 s and on restart.
+apiVersion: 1
+
+providers:
+  - name: betstream
+    folder: BetStream
+    type: file
+    disableDeletion: true
+    allowUiUpdates: false
+    updateIntervalSeconds: 30
+    options:
+      path: /var/lib/grafana/dashboards

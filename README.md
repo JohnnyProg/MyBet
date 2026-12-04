@@ -34,9 +34,10 @@ docker compose up -d --build --wait   # infrastructure + all four services + the
 
 Then open <http://localhost:3000> (Client view: create a user, deposit, bet, watch the bet settle)
 and <http://localhost:3000/admin> (Admin / X-Ray view). See [Demo UI](#demo-ui).
+Metrics and traces are in Grafana at <http://localhost:3030>. See [Observability](#observability).
 
 ```bash
-./scripts/verify.sh                   # everything CI checks: compose file + full build with tests
+./scripts/verify.sh                   # everything CI checks: compose file, observability config, build with tests
 ./scripts/smoke-infra.sh              # starts only the infrastructure and checks it end to end
 ```
 
@@ -656,6 +657,41 @@ npm run build      # type check + production build into frontend/dist
   bets, a Kafka outage, poison pills and a Redis outage. Details:
   [docs/DESIGN_DECISIONS.md](docs/DESIGN_DECISIONS.md).
 
+## Observability
+
+`docker compose up -d --build --wait` also starts the observability services. Grafana opens without a login.
+
+| Service | From the host | What for |
+|---|---|---|
+| Grafana | <http://localhost:3030> | the **BetStream** dashboard (*Dashboards → BetStream*) and trace search (*Explore → Tempo*) |
+| Prometheus | <http://localhost:9090> | metrics, scraped every 10 s from each service's `/actuator/prometheus` |
+| Tempo | <http://localhost:3200> | trace store and its query API (`/api/traces/<traceId>`) |
+| OpenTelemetry Collector | `localhost:4317` (gRPC), `localhost:4318` (HTTP) | receives the services' spans and forwards them to Tempo |
+
+The dashboard shows bets placed per second, accepted vs rejected bets, time to a bet's decision,
+Kafka consumer lag, dead-lettered messages, pending outbox records and HTTP p95 latency. It is
+provisioned from `infra/grafana/dashboards/betstream.json`. Edit that file, not the dashboard in
+Grafana: changes made in Grafana are not saved.
+
+Each bet is one trace: `POST /bets` → `bet.placed` → wallet-service → `wallet.funds-reserved` →
+`bet.accepted` → settlement-service. The trace context travels in Kafka headers and through each
+service's outbox table. Log lines carry `[traceId-spanId]`, and a trace id can be searched in
+*Explore → Tempo*.
+
+```bash
+./scripts/smoke-observability.sh   # needs the full stack running: checks scraping, Grafana, and one bet's trace
+```
+
+The smoke script places one bet with a known trace id. It checks that Prometheus scrapes all four
+services, that Grafana's datasources and dashboard are present, and that the bet's trace reaches
+Tempo with spans from bet-service, wallet-service and settlement-service. It prints the trace id and
+exits non-zero if any check fails.
+
+A service run from the IDE sends spans to `localhost:4318`. To see them, start the collector and
+Tempo with `docker compose up -d otel-collector tempo`. Prometheus scrapes only the containers.
+The ports can be overridden in `.env` (`GRAFANA_PORT`, `PROMETHEUS_PORT`, `TEMPO_PORT`,
+`OTEL_GRPC_PORT`, `OTEL_HTTP_PORT`).
+
 ## Local infrastructure
 
 `docker-compose.yml` starts the application (see [Demo UI](#demo-ui)) and this infrastructure:
@@ -740,8 +776,13 @@ Dockerfile                   image of any Spring Boot service (--build-arg MODUL
 frontend/                    React UI (Vite) + Nginx config and image
 .env.example                 overridable settings
 infra/postgres/init/         creates the per-service databases and roles
+infra/otel-collector/, infra/tempo/, infra/prometheus/
+                             observability service configuration
+infra/grafana/               Grafana datasources, dashboard provider and the BetStream dashboard
 scripts/verify.sh            local equivalent of CI
+scripts/check-observability.sh  validates dashboard JSON and Prometheus config (run by verify.sh)
 scripts/smoke-infra.sh       end-to-end check of the local infrastructure
+scripts/smoke-observability.sh  end-to-end check of metrics and tracing on the running stack
 docs/ARCHITECTURE.md         blueprint and roadmap
 openspec/                    specs, changes and project rules (openspec/CLAUDE.md)
 ```

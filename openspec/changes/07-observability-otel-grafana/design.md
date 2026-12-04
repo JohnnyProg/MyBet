@@ -102,12 +102,14 @@ Meters (Prometheus names): `betstream_bets_placed_total`, `betstream_bets_accept
 - Datasources have fixed `uid`s (`prometheus`, `tempo`) referenced by the dashboard JSON, so provisioning is deterministic.
 - Application services get `MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces`. They do **not** `depends_on` the collector: tracing must never gate startup (spec "Tracing never affects business behavior").
 - Healthchecks: Prometheus and Grafana have `wget` → HTTP healthchecks; collector and Tempo images are distroless → no healthcheck ("running" for `--wait`).
-- No volumes for Prometheus/Tempo data: local, disposable telemetry.
+- Prometheus keeps no volume (2 days of in-container data, local and disposable). Tempo uses a named volume `tempo-data` for `/var/tempo`: its distroless, non-root image needs a writable directory there (`docker compose down -v` clears it).
+- Pinned tags: collector `0.166.0`, Tempo `2.10.10`, Prometheus `v3.16.0`, Grafana `13.3.2`. Tempo stays on 2.x: 3.x replaced the single-binary configuration (e.g. no `compactor` block) with a Kafka-based ingest architecture.
+- The added containers take ~0.9 GB; with them, a cold `up --build` on a 4-CPU/8 GB machine started bet/wallet-service in ~190 s, so the Java services' healthcheck `start_period` is 120 s (was 60 s).
 
 ### D8. Dashboard queries (BetStream)
 - Bets/s: `sum(rate(betstream_bets_placed_total[1m]))`
 - Accepted vs rejected: `sum(rate(betstream_bets_accepted_total[1m]))`, `sum by (reason)(rate(betstream_bets_rejected_total[1m]))`
-- Consumer lag: `max by (application, topic)(kafka_consumer_fetch_manager_records_lag)`
+- Consumer lag: `max by (application, topic)(label_replace(kafka_consumer_fetch_manager_records_lag, "topic", "$1.$2", "topic", "([a-z]+)_(.+)"))` — Kafka's client metrics sometimes label the topic with `_` for `.`; the replace maps `match_events` back to `match.events` so both spellings merge
 - DLT: `sum by (application, topic)(increase(betstream_kafka_dlt_published_total[5m]))` + stat of totals
 - Outbox pending: `betstream_outbox_pending` by application
 - HTTP p95: `histogram_quantile(0.95, sum by (le, application)(rate(http_server_requests_seconds_bucket{uri!~"/actuator.*|/bets/stream"}[1m])))` (SSE stream excluded: its requests last minutes)
@@ -138,6 +140,3 @@ Meters (Prometheus names): `betstream_bets_placed_total`, `betstream_bets_accept
 2. `docker compose up -d --build --wait` picks up new services; `docker compose down -v` is not required.
 3. Rollback: revert the commit; the extra column can stay or be dropped in a later migration.
 
-## Open Questions
-
-- Exact image tags for collector/Tempo/Prometheus/Grafana — pick the current stable releases at implementation and pin them (also in `check-observability.sh` for `promtool`).

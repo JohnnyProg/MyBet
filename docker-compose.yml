@@ -1,8 +1,11 @@
-# BetStream local stack: infrastructure (Kafka in KRaft mode, PostgreSQL, Redis, Kafka UI) and the
-# application (odds-feed, bet-service, wallet-service, settlement-service, frontend), built from source.
+# BetStream local stack: infrastructure (Kafka in KRaft mode, PostgreSQL, Redis, Kafka UI), the
+# application (odds-feed, bet-service, wallet-service, settlement-service, frontend), built from source,
+# and observability (OpenTelemetry Collector, Tempo, Prometheus, Grafana).
 #   Everything:       docker compose up -d --build --wait      -> UI at http://localhost:3000
+#                                                              -> Grafana at http://localhost:3030
 #   Infra only:       docker compose up -d --wait kafka postgres redis kafka-ui
-#                     (then run services on the host with ./mvnw -pl <service> -am spring-boot:run)
+#                     (then run services on the host with ./mvnw -pl <service> -am spring-boot:run;
+#                     add otel-collector tempo to also see their traces in Tempo)
 #   Check infra:      ./scripts/smoke-infra.sh
 #   Reset:            docker compose down -v   (removes all data; re-runs the PostgreSQL init script)
 # Ports and credentials can be overridden in .env (see .env.example). Defaults are for local development only.
@@ -106,6 +109,8 @@ services:
       - "${ODDS_FEED_PORT:-8081}:8081"
     environment:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Spans to the collector (no depends_on: tracing must never hold up the service).
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
     depends_on:
       kafka:
         condition: service_healthy
@@ -114,7 +119,8 @@ services:
       interval: 10s
       timeout: 5s
       retries: 12
-      start_period: 60s
+      # JVM start is CPU-bound: a cold `up --build` of the whole stack on a 4-CPU machine can take ~3 min.
+      start_period: 120s
 
   bet-service:
     build:
@@ -126,6 +132,8 @@ services:
       - "${BET_SERVICE_PORT:-8082}:8082"
     environment:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Spans to the collector (no depends_on: tracing must never hold up the service).
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/bet_db
       SPRING_DATASOURCE_USERNAME: bet
       SPRING_DATASOURCE_PASSWORD: ${BET_DB_PASSWORD:-bet}
@@ -151,6 +159,8 @@ services:
       - "${WALLET_SERVICE_PORT:-8083}:8083"
     environment:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Spans to the collector (no depends_on: tracing must never hold up the service).
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/wallet_db
       SPRING_DATASOURCE_USERNAME: wallet
       SPRING_DATASOURCE_PASSWORD: ${WALLET_DB_PASSWORD:-wallet}
@@ -176,6 +186,8 @@ services:
       - "${SETTLEMENT_SERVICE_PORT:-8084}:8084"
     environment:
       SPRING_KAFKA_BOOTSTRAP_SERVERS: kafka:29092
+      # Spans to the collector (no depends_on: tracing must never hold up the service).
+      MANAGEMENT_OTLP_TRACING_ENDPOINT: http://otel-collector:4318/v1/traces
       SPRING_DATASOURCE_URL: jdbc:postgresql://postgres:5432/settlement_db
       SPRING_DATASOURCE_USERNAME: settlement
       SPRING_DATASOURCE_PASSWORD: ${SETTLEMENT_DB_PASSWORD:-settlement}
@@ -205,7 +217,74 @@ services:
       timeout: 5s
       retries: 6
 
+  # --- Observability (Stage 7) -------------------------------------------------------------------
+  # Services send spans over OTLP to otel-collector, which forwards them to Tempo; Prometheus scrapes
+  # each service's /actuator/prometheus; Grafana shows both, with datasources and the BetStream
+  # dashboard provisioned from infra/grafana. Local development only: no authentication.
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    command: ["--config=/etc/otelcol-contrib/config.yaml"]
+    ports:
+      - "${OTEL_GRPC_PORT:-4317}:4317"   # OTLP/gRPC
+      - "${OTEL_HTTP_PORT:-4318}:4318"   # OTLP/HTTP (services run from the IDE send here)
+    volumes:
+      - ./infra/otel-collector/config.yaml:/etc/otelcol-contrib/config.yaml:ro
+    depends_on:
+      - tempo
+
+  tempo:
+    image: grafana/tempo:2.10.10
+    command: ["-config.file=/etc/tempo.yaml"]
+    ports:
+      - "${TEMPO_PORT:-3200}:3200"       # query API (OTLP ingest stays inside the network)
+    volumes:
+      - ./infra/tempo/tempo.yaml:/etc/tempo.yaml:ro
+      - tempo-data:/var/tempo
+
+  prometheus:
+    image: prom/prometheus:v3.16.0
+    command:
+      - --config.file=/etc/prometheus/prometheus.yml
+      - --storage.tsdb.retention.time=2d
+    ports:
+      - "${PROMETHEUS_PORT:-9090}:9090"
+    volumes:
+      - ./infra/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:9090/-/ready"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    ports:
+      - "${GRAFANA_PORT:-3030}:3000"
+    environment:
+      # Open without login, as admin (local development only).
+      GF_AUTH_ANONYMOUS_ENABLED: "true"
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+      GF_AUTH_DISABLE_LOGIN_FORM: "true"
+      GF_ANALYTICS_REPORTING_ENABLED: "false"
+      GF_ANALYTICS_CHECK_FOR_UPDATES: "false"
+      GF_ANALYTICS_CHECK_FOR_PLUGIN_UPDATES: "false"
+    volumes:
+      - ./infra/grafana/provisioning:/etc/grafana/provisioning:ro
+      - ./infra/grafana/dashboards:/var/lib/grafana/dashboards:ro
+    depends_on:
+      prometheus:
+        condition: service_healthy
+      tempo:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "wget", "-qO", "/dev/null", "http://127.0.0.1:3000/api/health"]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+
 volumes:
   kafka-data:
   postgres-data:
   redis-data:
+  tempo-data:

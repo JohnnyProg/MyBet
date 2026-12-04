@@ -1,0 +1,27 @@
+# Prometheus (Stage 7): scrapes each BetStream service's /actuator/prometheus inside the Compose network.
+# Services run from the IDE on the host are not scraped (their metrics stay at localhost:<port>/actuator/prometheus).
+global:
+  scrape_interval: 10s
+  scrape_timeout: 5s
+  evaluation_interval: 10s
+
+scrape_configs:
+  - job_name: odds-feed
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["odds-feed:8081"]
+
+  - job_name: bet-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["bet-service:8082"]
+
+  - job_name: wallet-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["wallet-service:8083"]
+
+  - job_name: settlement-service
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["settlement-service:8084"]
