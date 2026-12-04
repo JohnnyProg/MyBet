@@ -25,6 +25,7 @@ import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import pl.betstream.bet.application.ServiceUnavailableException;
 import pl.betstream.bet.application.port.out.AcceptedBets;
+import pl.betstream.bet.application.port.out.BetMetrics;
 import pl.betstream.bet.application.port.out.BetStatusNotifier;
 import pl.betstream.bet.application.port.out.IdempotencyStore;
 import pl.betstream.bet.application.port.out.Leaderboard;
@@ -71,6 +72,9 @@ class MatchControllerTest {
 
     @MockitoBean
     private BetStatusNotifier betStatusNotifier;
+
+    @MockitoBean
+    private BetMetrics betMetrics;
 
     @MockitoBean
     private Leaderboard leaderboard;

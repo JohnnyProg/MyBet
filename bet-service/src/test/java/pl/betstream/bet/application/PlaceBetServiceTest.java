@@ -37,8 +37,9 @@ class PlaceBetServiceTest {
     private final InMemoryOddsCache oddsCache = new InMemoryOddsCache();
     private final InMemoryPlacedBets placedBets = new InMemoryPlacedBets();
     private final RecordingBetStatusNotifier notifier = new RecordingBetStatusNotifier();
+    private final InMemoryBetMetrics metrics = new InMemoryBetMetrics();
     private final PlaceBetService service = new PlaceBetService(rateLimiter, idempotency, matches, oddsCache,
-            placedBets, notifier, Clock.fixed(NOW, ZoneOffset.UTC));
+            placedBets, notifier, metrics, Clock.fixed(NOW, ZoneOffset.UTC));
 
     @BeforeEach
     void openMatchWithOdds() {
@@ -255,7 +256,7 @@ class PlaceBetServiceTest {
             }
         };
         PlaceBetService withFailingRelease = new PlaceBetService(rateLimiter, failingRelease, matches, oddsCache,
-                placedBets, notifier, Clock.fixed(NOW, ZoneOffset.UTC));
+                placedBets, notifier, metrics, Clock.fixed(NOW, ZoneOffset.UTC));
 
         assertThatThrownBy(() -> withFailingRelease.place(command("50", "2.10")))
                 .hasMessage("database down")
@@ -353,5 +354,54 @@ class PlaceBetServiceTest {
         assertThat(result.status()).isEqualTo(BetStatus.PENDING);
         assertThat(placedBets.count()).isEqualTo(1);
         assertThat(idempotency.entry(KEY)).hasValueSatisfying(e -> assertThat(e.result()).isEqualTo(result));
+    }
+
+    // --- Metrics (Stage 7, service-metrics "Bets placed counted") ---
+
+    @Test
+    void newBetIsCountedOnce() {
+        service.place(command("50", "2.10"));
+
+        assertThat(metrics.placed).isEqualTo(1);
+    }
+
+    @Test
+    void replaysAreNotCounted() {
+        service.place(command("50", "2.10"));
+        service.place(command("50", "2.10"));
+        idempotency.forget(KEY);
+        service.place(command("50", "2.10"));
+
+        assertThat(metrics.placed).isEqualTo(1);
+    }
+
+    @Test
+    void refusedRequestsAreNotCounted() {
+        assertThatThrownBy(() -> service.place(command(USER, "k-odds", "50", "2.30")))
+                .isInstanceOf(OddsChangedException.class);
+        placedBets.failure = new IllegalStateException("database down");
+        assertThatThrownBy(() -> service.place(command(USER, "k-db", "50", "2.10")))
+                .isInstanceOf(IllegalStateException.class);
+        placedBets.failure = null;
+        idempotency.claimFailure = new ServiceUnavailableException("redis down", null);
+        assertThatThrownBy(() -> service.place(command(USER, "k-redis", "50", "2.10")))
+                .isInstanceOf(ServiceUnavailableException.class);
+        idempotency.claimFailure = null;
+        rateLimiter.limit = 0;
+        assertThatThrownBy(() -> service.place(command(USER, "k-limit", "50", "2.10")))
+                .isInstanceOf(RateLimitedException.class);
+
+        assertThat(metrics.placed).isZero();
+    }
+
+    @Test
+    void lostKeyReusedForADifferentBetIsNotCounted() {
+        service.place(command("50", "2.10"));
+        idempotency.forget(KEY);
+
+        assertThatThrownBy(() -> service.place(command("60", "2.10")))
+                .isInstanceOf(IdempotencyKeyReusedException.class);
+
+        assertThat(metrics.placed).isEqualTo(1);
     }
 }

@@ -28,4 +28,7 @@ public interface SpringDataOutboxRepository extends JpaRepository<OutboxEntity, 
 
     /** Newest records in {@code status} first (inspection only; takes no locks). */
     List<OutboxEntity> findByStatusOrderByCreatedAtDescIdDesc(OutboxStatus status, Pageable page);
+
+    /** Number of records in {@code status} (metrics only; takes no locks). */
+    long countByStatus(OutboxStatus status);
 }

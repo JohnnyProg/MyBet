@@ -75,9 +75,9 @@ bet-service, wallet-service and settlement-service SHALL each expose a gauge `be
 Every service with Kafka listeners SHALL expose the consumer lag reported by its Kafka consumers, per topic and partition, and the Kafka producer and consumer client metrics, under the `kafka_consumer_*` and `kafka_producer_*` names.
 
 #### Scenario: Lag metric present
-- **GIVEN** bet-service's listeners are assigned partitions of `odds.updated`
+- **GIVEN** bet-service's listeners have been assigned partitions for at least a minute
 - **WHEN** its metrics are scraped
-- **THEN** a `kafka_consumer_fetch_manager_records_lag` series exists with `topic="odds.updated"`
+- **THEN** `kafka_consumer_fetch_manager_records_lag` series exist with `topic` and `partition` labels (Kafka may write the topic with `_` instead of `.`, e.g. `odds_updated`)
 
 ### Requirement: Scraping is cheap and safe
 Scraping the metrics endpoint SHALL NOT change application state and SHALL NOT fail when PostgreSQL, Redis or Kafka is unavailable; metrics that cannot be read at that moment MAY be omitted or reported as not-a-number.

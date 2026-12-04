@@ -1,5 +1,8 @@
 package pl.betstream.settlement.config;
 
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.MeterRegistry;
+import java.util.List;
 import org.apache.kafka.clients.consumer.Consumer;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.common.TopicPartition;
@@ -15,6 +18,7 @@ import org.springframework.kafka.listener.DefaultErrorHandler;
 import org.springframework.kafka.support.ExponentialBackOffWithMaxRetries;
 import org.springframework.lang.Nullable;
 import pl.betstream.events.EventSerializationException;
+import pl.betstream.events.Topics;
 
 /**
  * Error handling for the {@code bet.accepted} and {@code match.events} listeners (Stage 6 design D5): a
@@ -31,18 +35,26 @@ public class KafkaConsumerConfig {
 
     static final String DEAD_LETTER_SUFFIX = ".DLT";
 
+    /** Counter of records published to a dead-letter topic, tagged with the original {@code topic} (Stage 7). */
+    static final String DLT_PUBLISHED = "betstream.kafka.dlt.published";
+
+    /** The topics this service consumes: their dead-letter counters exist (at 0) from startup. */
+    static final List<String> CONSUMED_TOPICS = List.of(Topics.BET_ACCEPTED, Topics.MATCH_EVENTS);
+
     /** The dead-letter topic of {@code topic}. */
     public static String deadLetterTopic(String topic) {
         return topic + DEAD_LETTER_SUFFIX;
     }
 
     @Bean
-    public CommonErrorHandler kafkaErrorHandler(KafkaOperations<?, ?> kafka, ConsumerRetryProperties retry) {
+    public CommonErrorHandler kafkaErrorHandler(KafkaOperations<?, ?> kafka, ConsumerRetryProperties retry,
+            MeterRegistry registry) {
         ExponentialBackOffWithMaxRetries backOff = new ExponentialBackOffWithMaxRetries(retry.maxRetries());
         backOff.setInitialInterval(retry.initialInterval().toMillis());
         backOff.setMultiplier(retry.multiplier());
         backOff.setMaxInterval(retry.maxInterval().toMillis());
-        DefaultErrorHandler handler = new DefaultErrorHandler(new LoggingDeadLetterRecoverer(kafka), backOff);
+        DefaultErrorHandler handler =
+                new DefaultErrorHandler(new LoggingDeadLetterRecoverer(kafka, registry), backOff);
         handler.addNotRetryableExceptions(EventSerializationException.class, IllegalArgumentException.class);
         return handler;
     }
@@ -50,8 +62,17 @@ public class KafkaConsumerConfig {
     /** Publishes to {@code <topic>.DLT}; a negative partition lets the producer partition by the original key. */
     static final class LoggingDeadLetterRecoverer extends DeadLetterPublishingRecoverer {
 
-        LoggingDeadLetterRecoverer(KafkaOperations<?, ?> kafka) {
+        private final MeterRegistry registry;
+
+        LoggingDeadLetterRecoverer(KafkaOperations<?, ?> kafka, MeterRegistry registry) {
             super(kafka, (record, exception) -> new TopicPartition(deadLetterTopic(record.topic()), -1));
+            this.registry = registry;
+            CONSUMED_TOPICS.forEach(this::deadLettered);
+        }
+
+        private Counter deadLettered(String topic) {
+            return Counter.builder(DLT_PUBLISHED).description("Records published to <topic>.DLT")
+                    .tag("topic", topic).register(registry);
         }
 
         @Override
@@ -59,6 +80,8 @@ public class KafkaConsumerConfig {
             log.error("Dead-lettering record {}-{}@{} (key {}) to {}: {}", record.topic(), record.partition(),
                     record.offset(), record.key(), deadLetterTopic(record.topic()), rootCause(exception).toString());
             super.accept(record, consumer, exception);
+            // Reached only once the dead-letter topic acknowledged the record (a failed send throws above).
+            deadLettered(record.topic()).increment();
         }
     }
 

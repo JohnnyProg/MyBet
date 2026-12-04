@@ -4,7 +4,10 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneOffset;
 import java.util.Optional;
 import java.util.UUID;
 import org.junit.jupiter.api.BeforeEach;
@@ -24,8 +27,9 @@ class RecordFundsOutcomeServiceTest {
     private final InMemoryAcceptedBets acceptedBets = new InMemoryAcceptedBets(transactions);
     private final RecordingBetStatusNotifier notifier = new RecordingBetStatusNotifier(transactions);
     private final InMemoryProcessedEvents processedEvents = new InMemoryProcessedEvents();
-    private final RecordFundsOutcomeService service =
-            new RecordFundsOutcomeService(bets, acceptedBets, notifier, processedEvents, transactions);
+    private final InMemoryBetMetrics metrics = new InMemoryBetMetrics();
+    private final RecordFundsOutcomeService service = new RecordFundsOutcomeService(bets, acceptedBets, notifier,
+            processedEvents, transactions, metrics, Clock.fixed(NOW.plusMillis(1_500), ZoneOffset.UTC));
 
     @BeforeEach
     void pendingBet() {
@@ -176,5 +180,44 @@ class RecordFundsOutcomeServiceTest {
         assertThat(processedEvents.contains(event)).isFalse();
         service.fundsReserved(event, BET);
         assertThat(stored().status()).isEqualTo(BetStatus.ACCEPTED);
+    }
+
+    // --- Metrics (Stage 7, service-metrics "Bet decisions counted", "Bet decision latency measured") ---
+
+    @Test
+    void acceptedBetIsCountedOnceWithTheTimeSincePlacement() {
+        service.fundsReserved(UUID.randomUUID(), BET);
+
+        assertThat(metrics.decisions).containsExactly(
+                new InMemoryBetMetrics.Decision("accepted", null, Duration.ofMillis(1_500)));
+    }
+
+    @Test
+    void rejectedBetIsCountedWithItsReason() {
+        service.fundsRejected(UUID.randomUUID(), BET, RejectionReason.WALLET_NOT_FOUND);
+
+        assertThat(metrics.decisions).containsExactly(
+                new InMemoryBetMetrics.Decision("rejected", RejectionReason.WALLET_NOT_FOUND, Duration.ofMillis(1_500)));
+    }
+
+    @Test
+    void redeliveredAndRepeatedOutcomesAreNotCounted() {
+        UUID eventId = UUID.randomUUID();
+        service.fundsReserved(eventId, BET);
+
+        service.fundsReserved(eventId, BET);
+        service.fundsReserved(UUID.randomUUID(), BET);
+        service.fundsRejected(UUID.randomUUID(), BET, RejectionReason.INSUFFICIENT_FUNDS);
+
+        assertThat(metrics.decisions).hasSize(1);
+    }
+
+    @Test
+    void failedDecisionIsNotCounted() {
+        acceptedBets.failure = new IllegalStateException("outbox down");
+
+        assertThatThrownBy(() -> service.fundsReserved(UUID.randomUUID(), BET)).isInstanceOf(IllegalStateException.class);
+
+        assertThat(metrics.decisions).isEmpty();
     }
 }

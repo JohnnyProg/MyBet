@@ -4,7 +4,7 @@
 
 ## 1. Tracing and Prometheus baseline in all services
 
-- [x] 1.1 Add `micrometer-registry-prometheus`, `micrometer-tracing-bridge-otel`, `opentelemetry-exporter-otlp` to the four service poms (Boot-managed versions) and `micrometer-tracing-test` (test scope) to bet/wallet/settlement; verify `./mvnw -q -DskipTests package` succeeds
+- [x] 1.1 Add `micrometer-registry-prometheus`, `micrometer-tracing-bridge-otel`, `opentelemetry-exporter-otlp` to the four service poms (Boot-managed versions) (`micrometer-tracing-test` was added here and removed in group 4: tests use a real OTel SDK tracer instead); verify `./mvnw -q -DskipTests package` succeeds
 - [x] 1.2 Add the shared `management.*` / `spring.kafka.*observation-enabled` block from design D2 (exposure `health,prometheus`, sampling 1.0, OTLP endpoint `localhost:4318`, `application` tag, HTTP histogram, `tasks.scheduled` observations off) to all four `application.yml`; verify each service's existing `ApplicationContextIT`/Kafka IT still passes
 - [x] 1.3 Add a small `PrometheusEndpointIT` per service (`@AutoConfigureObservability`, OTLP export disabled) asserting `GET /actuator/prometheus` is `200`, contains `application="<service>"` and (after one request) `http_server_requests_seconds_bucket`; verify with `./mvnw verify -pl <service> -am -Dit.test=PrometheusEndpointIT` (added during implementation: `MetricsConfig` + `MetricsConfigTest` in bet/wallet/settlement dropping the wall-clock Kafka counter `kafka.consumer.coordinator.rebalance.latency.total`, which could go negative and fail the whole scrape)
 
@@ -25,24 +25,24 @@
 
 ## 4. settlement-service: trace context through the outbox
 
-- [ ] 4.1 Flyway `V3__outbox_trace_context.sql`; `OutboxEntity` field/accessor/`pending(...)` argument; verify migration applies in the settlement ITs
-- [ ] 4.2 Copy of `OutboxTraceContext` (+ unit test); `OutboxSettlementAnnouncements` stores `capture()`; `OutboxRelay.send` inside restored span with relay unit tests; verify tests pass
-- [ ] 4.3 `OutboxTracingIT`: `match.events` FINISHED with trace T for a match with accepted bets → every `bet.settled` header has trace T; `bet.accepted` with trace T is processed in a span of trace T (assert via test span exporter/handler); verify the IT passes
+- [x] 4.1 Flyway `V3__outbox_trace_context.sql`; `OutboxEntity` field/accessor/`pending(...)` argument; verify migration applies in the settlement ITs
+- [x] 4.2 Copy of `OutboxTraceContext` (+ unit test); `OutboxSettlementAnnouncements` stores `capture()`; `OutboxRelay.send` inside restored span with relay unit tests; verify tests pass
+- [x] 4.3 `OutboxTracingIT`: `match.events` FINISHED with trace T for a match with accepted bets → every `bet.settled` header has trace T; `bet.accepted` with trace T is processed in a span of trace T (assert via test span exporter/handler); verify the IT passes
 
 ## 5. bet-service: business metrics
 
-- [ ] 5.1 Port `application.port.out.BetMetrics` (`betPlaced`, `betAccepted(Duration)`, `betRejected(RejectionReason, Duration)`) + `InMemoryBetMetrics` test fake; verify ArchUnit `ArchitectureTest` still passes
-- [ ] 5.2 `PlaceBetService` calls `betPlaced()` only for a newly stored bet; verify `PlaceBetServiceTest` cases: new bet counts once, idempotent replay / `replayStored` / 409 / 429 / 503 do not count
-- [ ] 5.3 `RecordFundsOutcomeService` calls `betAccepted`/`betRejected` only when the transaction returned a changed bet, with duration from `createdAt` to the clock; verify `RecordFundsOutcomeServiceTest` cases: accept, reject per reason, duplicate event and already-decided bet do not count
-- [ ] 5.4 `adapters.outbound.metrics.MicrometerBetMetrics` with eagerly registered meters (`betstream.bets.placed`, `.accepted`, `.rejected{reason}` per enum value, timer `betstream.bets.decision{outcome}` with histogram) and wiring in `ApplicationConfig`; verify unit test with `SimpleMeterRegistry`
-- [ ] 5.5 `BetMetricsIT` (`@AutoConfigureObservability`): fresh scrape shows the counters at 0; place + replay → `betstream_bets_placed_total` +1; funds-reserved delivered twice → `betstream_bets_accepted_total` +1 and `betstream_bets_decision_seconds_count{outcome="accepted"}` +1; funds-rejected → `betstream_bets_rejected_total{reason="INSUFFICIENT_FUNDS"}` +1; verify the IT passes
+- [x] 5.1 Port `application.port.out.BetMetrics` (`betPlaced`, `betAccepted(Duration)`, `betRejected(RejectionReason, Duration)`) + `InMemoryBetMetrics` test fake; verify ArchUnit `ArchitectureTest` still passes
+- [x] 5.2 `PlaceBetService` calls `betPlaced()` only for a newly stored bet; verify `PlaceBetServiceTest` cases: new bet counts once, idempotent replay / `replayStored` / 409 / 429 / 503 do not count
+- [x] 5.3 `RecordFundsOutcomeService` calls `betAccepted`/`betRejected` only when the transaction returned a changed bet, with duration from `createdAt` to the clock; verify `RecordFundsOutcomeServiceTest` cases: accept, reject per reason, duplicate event and already-decided bet do not count
+- [x] 5.4 `adapters.outbound.metrics.MicrometerBetMetrics` with eagerly registered meters (`betstream.bets.placed`, `.accepted`, `.rejected{reason}` per enum value, timer `betstream.bets.decision{outcome}` with histogram) and wiring in `ApplicationConfig`; verify unit test with `SimpleMeterRegistry`
+- [x] 5.5 `BetMetricsIT` (`@AutoConfigureObservability`): fresh scrape shows the counters at 0; place + replay → `betstream_bets_placed_total` +1; funds-reserved delivered twice → `betstream_bets_accepted_total` +1 and `betstream_bets_decision_seconds_count{outcome="accepted"}` +1; funds-rejected → `betstream_bets_rejected_total{reason="INSUFFICIENT_FUNDS"}` +1; verify the IT passes
 
 ## 6. Kafka and outbox metrics (bet, wallet, settlement)
 
-- [ ] 6.1 bet-service: `LoggingDeadLetterRecoverer` takes a `MeterRegistry`, increments `betstream.kafka.dlt.published{topic}` after a successful publish, counters pre-registered for its five consumed topics; `betstream.outbox.pending` gauge from `countByStatus(PENDING)`; verify `KafkaConsumerConfigTest` asserts the counter increments only on success
-- [ ] 6.2 wallet-service: same DLT counter (topics `bet.placed`, `bet.settled`) and outbox-pending gauge; verify unit test
-- [ ] 6.3 settlement-service: same DLT counter (topics `match.events`, `bet.accepted`) and outbox-pending gauge; verify unit test
-- [ ] 6.4 Extend each service's `PrometheusEndpointIT`: malformed message → `betstream_kafka_dlt_published_total{topic=...}` = 1; relay disabled (`betstream.outbox.enabled=false`) + 3 writes → `betstream_outbox_pending` ≥ 3; `kafka_consumer_fetch_manager_records_lag` present for a consumed topic; bet-service scrape with PostgreSQL stopped still returns `200` (in `KafkaOutageIT`-style isolated context); verify the ITs pass
+- [x] 6.1 bet-service: `LoggingDeadLetterRecoverer` takes a `MeterRegistry`, increments `betstream.kafka.dlt.published{topic}` after a successful publish, counters pre-registered for its five consumed topics; `betstream.outbox.pending` gauge from `countByStatus(PENDING)`; verify `KafkaConsumerConfigTest` asserts the counter increments only on success
+- [x] 6.2 wallet-service: same DLT counter (topics `bet.placed`, `bet.settled`) and outbox-pending gauge; verify unit test
+- [x] 6.3 settlement-service: same DLT counter (topics `match.events`, `bet.accepted`) and outbox-pending gauge; verify unit test
+- [x] 6.4 Extend each service's `PrometheusEndpointIT`: malformed message → `betstream_kafka_dlt_published_total{topic=...}` = 1; relay disabled (`betstream.outbox.enabled=false`) + 3 writes → `betstream_outbox_pending` ≥ 3; `kafka_consumer_fetch_manager_records_lag` present for a consumed topic; bet-service scrape with PostgreSQL stopped still returns `200` (in `KafkaOutageIT`-style isolated context); verify the ITs pass
 
 ## 7. Observability stack in Docker Compose
 

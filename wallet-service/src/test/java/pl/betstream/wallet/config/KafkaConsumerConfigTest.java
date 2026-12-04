@@ -8,6 +8,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 
+import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 import java.time.Duration;
 import java.util.List;
 import java.util.UUID;
@@ -39,8 +40,9 @@ class KafkaConsumerConfigTest {
     @SuppressWarnings("unchecked")
     private final Consumer<String, String> consumer = mock(Consumer.class);
     private final MessageListenerContainer container = mock(MessageListenerContainer.class);
+    private final SimpleMeterRegistry registry = new SimpleMeterRegistry();
     private final CommonErrorHandler handler = new KafkaConsumerConfig().kafkaErrorHandler(kafka,
-            new ConsumerRetryProperties(2, Duration.ofMillis(1), 2.0, Duration.ofMillis(2)));
+            new ConsumerRetryProperties(2, Duration.ofMillis(1), 2.0, Duration.ofMillis(2)), registry);
 
     @BeforeEach
     @SuppressWarnings("unchecked")
@@ -114,5 +116,36 @@ class KafkaConsumerConfigTest {
     void invalidRetrySettingsAreRefused() {
         assertThatThrownBy(() -> new ConsumerRetryProperties(-1, null, null, null))
                 .isInstanceOf(IllegalArgumentException.class);
+    }
+
+    // --- Dead-letter metric (Stage 7, service-metrics "Dead-lettered messages counted") ---
+
+    private double deadLetteredCount(String topic) {
+        return registry.get(KafkaConsumerConfig.DLT_PUBLISHED).tag("topic", topic).counter().count();
+    }
+
+    @Test
+    void deadLetterCountersOfConsumedTopicsStartAtZero() {
+        for (String topic : List.of("bet.placed", "bet.settled")) {
+            assertThat(deadLetteredCount(topic)).isZero();
+        }
+    }
+
+    @Test
+    void publishedDeadLetterIsCountedForItsOriginalTopic() {
+        fail(new EventSerializationException("unreadable", null));
+
+        assertThat(deadLetteredCount("bet.placed")).isEqualTo(1);
+    }
+
+    @Test
+    @SuppressWarnings("unchecked")
+    void failedDeadLetterPublishIsNotCounted() {
+        when(kafka.send(any(ProducerRecord.class)))
+                .thenReturn(CompletableFuture.failedFuture(new IllegalStateException("broker down")));
+
+        assertThatThrownBy(() -> fail(new EventSerializationException("unreadable", null)));
+
+        assertThat(deadLetteredCount("bet.placed")).isZero();
     }
 }

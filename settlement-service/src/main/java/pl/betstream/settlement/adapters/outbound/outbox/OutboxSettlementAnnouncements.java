@@ -16,17 +16,21 @@ import pl.betstream.settlement.domain.Settlement;
 /**
  * {@link SettlementAnnouncements} as {@code PENDING} outbox rows on {@code bet.settled}, keyed by
  * {@code betId}, published later by the outbox relay. Must run inside the caller's transaction, so
- * an announcement is stored together with its settlement or not at all.
+ * an announcement is stored together with its settlement or not at all. The record keeps the current
+ * trace context (the {@code match.events} listener's span), so the relay continues that trace.
  */
 @Component
 public class OutboxSettlementAnnouncements implements SettlementAnnouncements {
 
     private final SpringDataOutboxRepository outbox;
     private final Clock clock;
+    private final OutboxTraceContext traceContext;
 
-    public OutboxSettlementAnnouncements(SpringDataOutboxRepository outbox, Clock clock) {
+    public OutboxSettlementAnnouncements(SpringDataOutboxRepository outbox, Clock clock,
+            OutboxTraceContext traceContext) {
         this.outbox = outbox;
         this.clock = clock;
+        this.traceContext = traceContext;
     }
 
     @Override
@@ -36,6 +40,7 @@ public class OutboxSettlementAnnouncements implements SettlementAnnouncements {
         Instant now = clock.instant();
         String payload = EventJson.write(BetSettledEventMapper.settled(eventId, settlement, now));
         UUID betId = settlement.betId();
-        outbox.save(OutboxEntity.pending(eventId, betId, Topics.BET_SETTLED, betId.toString(), payload, now));
+        outbox.save(OutboxEntity.pending(eventId, betId, Topics.BET_SETTLED, betId.toString(), payload, now,
+                traceContext.capture()));
     }
 }

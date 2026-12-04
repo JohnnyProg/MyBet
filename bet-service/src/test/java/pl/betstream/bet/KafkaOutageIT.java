@@ -8,13 +8,17 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 import com.jayway.jsonpath.JsonPath;
 import java.math.BigDecimal;
+import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.Map;
 import java.util.UUID;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.boot.test.autoconfigure.actuate.observability.AutoConfigureObservability;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.context.annotation.Import;
@@ -24,6 +28,7 @@ import org.springframework.kafka.core.KafkaTemplate;
 import org.springframework.mock.web.MockHttpServletResponse;
 import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.web.servlet.MockMvc;
+import org.testcontainers.containers.PostgreSQLContainer;
 import org.testcontainers.kafka.KafkaContainer;
 import pl.betstream.events.BetPlacedEvent;
 import pl.betstream.events.EventJson;
@@ -38,9 +43,17 @@ import pl.betstream.events.Topics;
  * without restarting bet-service. The broker container is paused ({@code docker pause}), which keeps its
  * mapped port, so it acts like a network outage. The context is discarded afterwards, so no other test
  * class gets a broker that was paused.
+ *
+ * <p>Stage 7: with metrics and tracing on (no span export), the outage also shows in
+ * {@code betstream_outbox_pending}, the trace of a bet posted during the outage survives it, and a scrape
+ * still answers while PostgreSQL is unreachable (specs service-metrics, outbox-relay).
  */
-@SpringBootTest
+@SpringBootTest(properties = {
+        "management.otlp.tracing.export.enabled=false",
+        "betstream.metrics.outbox-pending-refresh=200ms"
+})
 @AutoConfigureMockMvc
+@AutoConfigureObservability
 @Import(TestcontainersConfiguration.class)
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class KafkaOutageIT {
@@ -60,6 +73,9 @@ class KafkaOutageIT {
     @Autowired
     private KafkaContainer kafkaContainer;
 
+    @Autowired
+    private PostgreSQLContainer<?> postgresContainer;
+
     /** A STARTED match with odds 1: 2.10, fed through Kafka while it is up. */
     private UUID openMatch() throws Exception {
         UUID matchId = UUID.randomUUID();
@@ -76,7 +92,12 @@ class KafkaOutageIT {
     }
 
     private MockHttpServletResponse place(UUID matchId) throws Exception {
+        return place(matchId, "00-" + UUID.randomUUID().toString().replace("-", "") + "-b7ad6b7169203331-01");
+    }
+
+    private MockHttpServletResponse place(UUID matchId, String traceparent) throws Exception {
         return mvc.perform(post("/bets")
+                        .header("traceparent", traceparent)
                         .header("X-User-Id", UUID.randomUUID().toString())
                         .header("Idempotency-Key", UUID.randomUUID().toString())
                         .contentType(MediaType.APPLICATION_JSON)
@@ -122,5 +143,59 @@ class KafkaOutageIT {
                 Topics.BET_PLACED, betId, RECOVERY);
         assertThat(EventJson.read(message.value(), BetPlacedEvent.class).betId()).hasToString(betId);
         await().atMost(RECOVERY).until(() -> "SENT".equals(outboxStatus(betId)));
+    }
+
+    // --- Stage 7 ---
+
+    private String scrape() throws Exception {
+        MockHttpServletResponse response = mvc.perform(get("/actuator/prometheus")).andReturn().getResponse();
+        assertThat(response.getStatus()).isEqualTo(200);
+        return response.getContentAsString();
+    }
+
+    private double outboxPending() throws Exception {
+        Matcher series = Pattern.compile("(?m)^betstream_outbox_pending\\{[^}]*\\} (\\S+)$").matcher(scrape());
+        assertThat(series.find()).as("betstream_outbox_pending series").isTrue();
+        return Double.parseDouble(series.group(1));
+    }
+
+    @Test
+    void outageShowsInPendingOutboxRecordsAndKeepsTheBetsTrace() throws Exception {
+        UUID matchId = openMatch();
+        await().atMost(RECOVERY).until(() -> outboxPending() == 0);
+        String traceId = UUID.randomUUID().toString().replace("-", "");
+        String tracedBetId;
+        pauseKafka();
+        try {
+            tracedBetId = JsonPath.read(place(matchId, "00-" + traceId + "-b7ad6b7169203331-01")
+                    .getContentAsString(), "$.betId");
+            place(matchId);
+            place(matchId);
+
+            await().atMost(TIMEOUT).until(() -> outboxPending() >= 3);
+        } finally {
+            unpauseKafka();
+        }
+
+        await().atMost(RECOVERY).until(() -> outboxPending() == 0);
+        ConsumerRecord<String, String> message = DeadLetters.awaitKeyed(kafkaContainer.getBootstrapServers(),
+                Topics.BET_PLACED, tracedBetId, RECOVERY);
+        assertThat(new String(message.headers().lastHeader("traceparent").value(), StandardCharsets.UTF_8))
+                .startsWith("00-" + traceId + "-");
+    }
+
+    @Test
+    void scrapeAnswersWhileTheDatabaseIsUnreachable() throws Exception {
+        postgresContainer.getDockerClient().pauseContainerCmd(postgresContainer.getContainerId()).exec();
+        try {
+            // Let the gauge's background refresh fail at least once.
+            Thread.sleep(1_000);
+            long start = System.nanoTime();
+
+            assertThat(scrape()).contains("betstream_outbox_pending{");
+            assertThat(Duration.ofNanos(System.nanoTime() - start)).isLessThan(Duration.ofSeconds(5));
+        } finally {
+            postgresContainer.getDockerClient().unpauseContainerCmd(postgresContainer.getContainerId()).exec();
+        }
     }
 }

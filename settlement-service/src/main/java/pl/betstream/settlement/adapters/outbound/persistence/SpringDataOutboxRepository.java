@@ -21,4 +21,7 @@ public interface SpringDataOutboxRepository extends JpaRepository<OutboxEntity, 
             LIMIT :limit
             FOR UPDATE SKIP LOCKED""", nativeQuery = true)
     List<OutboxEntity> lockPending(@Param("limit") int limit);
+
+    /** Number of records in {@code status} (metrics only; takes no locks). */
+    long countByStatus(OutboxStatus status);
 }

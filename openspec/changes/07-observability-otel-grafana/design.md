@@ -87,7 +87,7 @@ Meters (Prometheus names): `betstream_bets_placed_total`, `betstream_bets_accept
 
 ### D6. Infrastructure metrics registered in adapters/config
 - **DLT**: `LoggingDeadLetterRecoverer` takes a `MeterRegistry`; after `super.accept(...)` returns (publication succeeded; it throws otherwise) it increments `betstream.kafka.dlt.published{topic=<original topic>}`. Counters are pre-registered for the topics each service consumes, so DLT panels show 0 rather than "no data".
-- **Outbox pending**: a `Gauge` `betstream.outbox.pending` per service, backed by `SpringDataOutboxRepository.countByStatus(PENDING)` (served by the partial index `outbox_pending_idx`). A failing query (DB down) is caught by Micrometer and reported as `NaN`; scrape stays `200`.
+- **Outbox pending**: a `Gauge` `betstream.outbox.pending` per service (`adapters.outbound.metrics.OutboxPendingGauge`), whose value `SpringDataOutboxRepository.countByStatus(PENDING)` (served by the partial index `outbox_pending_idx`) refreshes in the background every 5 s, so a scrape never touches the database. A failing count (DB down) makes it `NaN`; scrape stays `200`.
 - **Consumer lag**: no custom code — Boot's `MicrometerConsumerListener` exposes `kafka_consumer_fetch_manager_records_lag{topic,partition,client_id}` and `..._records_lag_max`. *Alternative*: a `kafka-exporter` container for broker-side group lag (visible even when a consumer is dead). Rejected for now to keep the stack lean; noted in Risks.
 
 ### D7. Observability stack in Compose
@@ -128,6 +128,8 @@ Meters (Prometheus names): `betstream_bets_placed_total`, `betstream_bets_accept
 - [Long-lived SSE requests skew HTTP metrics/traces] → Excluded from the p95 query; spans for streams are long but harmless.
 - [Metric names are now a contract for the dashboard] → Fixed in the service-metrics spec; dashboard JSON is validated in verify.sh and covered by ITs on names.
 - [A Kafka client counter measured with the wall clock (`kafka.consumer.coordinator.rebalance.latency.total`) goes negative after a clock step (seen on WSL2: −291 ms); Prometheus rejects negative counters and the *whole* scrape returns 500] → `MetricsConfig` in bet/wallet/settlement denies that one meter with a `MeterFilter` (its `avg`/`max` gauges remain); unit-tested in `MetricsConfigTest`. Found while implementing task 1.3.
+- [Per-topic/partition lag series (`kafka_consumer_fetch_manager_records_lag{topic,partition}`) appear only after Micrometer's `KafkaClientMetrics` refresh, which runs every 60 s (a private constant) — so up to a minute after partitions are assigned] → Acceptable for a dashboard; the IT waits up to 90 s for it. `records_lag_max` (per client, no topic) is available at once.
+- [Counting pending outbox rows on every scrape would block a scrape for Hikari's 30 s connection timeout when PostgreSQL is unreachable — longer than Prometheus' scrape timeout] → `OutboxPendingGauge` reads a value refreshed in the background every 5 s (`betstream.metrics.outbox-pending-refresh`), `NaN` while the count fails (refines D6; found in task 6.1).
 - [Collector or Tempo down] → OTLP exporter batches asynchronously and drops on failure; no `depends_on`; tests run with export disabled.
 
 ## Migration Plan

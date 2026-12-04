@@ -41,6 +41,7 @@ import pl.betstream.events.BetSettledEvent;
 import pl.betstream.events.EventJson;
 import pl.betstream.settlement.TestcontainersConfiguration;
 import pl.betstream.settlement.adapters.outbound.outbox.OutboxSettlementAnnouncements;
+import pl.betstream.settlement.adapters.outbound.outbox.OutboxTraceContext;
 import pl.betstream.settlement.application.RecordAcceptedBetService;
 import pl.betstream.settlement.application.SettleMatchService;
 import pl.betstream.settlement.domain.AcceptedBet;
@@ -55,7 +56,8 @@ import pl.betstream.settlement.domain.Settlement;
 @AutoConfigureTestDatabase(replace = AutoConfigureTestDatabase.Replace.NONE)
 @Transactional(propagation = Propagation.NOT_SUPPORTED)
 @Import({TestcontainersConfiguration.Postgres.class, JpaMatches.class, JpaAcceptedBets.class, JpaSettlements.class,
-        SpringTransactions.class, OutboxSettlementAnnouncements.class, JdbcProcessedEvents.class,
+        SpringTransactions.class, OutboxSettlementAnnouncements.class, OutboxTraceContext.class,
+        JdbcProcessedEvents.class,
         SettlementPersistenceIT.Services.class})
 class SettlementPersistenceIT {
 
@@ -137,12 +139,14 @@ class SettlementPersistenceIT {
     // --- Schema (task 3.2) ---
 
     @Test
-    void flywayAppliedV1AndV2() {
+    void flywayAppliedV1ToV3() {
         String version = jdbc.queryForObject(
                 "SELECT version FROM flyway_schema_history WHERE success ORDER BY installed_rank DESC LIMIT 1",
                 String.class);
 
-        assertThat(version).isEqualTo("2");
+        assertThat(version).isEqualTo("3");
+        assertThat(jdbc.queryForObject("SELECT is_nullable FROM information_schema.columns "
+                + "WHERE table_name = 'outbox' AND column_name = 'trace_context'", String.class)).isEqualTo("YES");
         assertThat(jdbc.queryForList(
                 "SELECT table_name FROM information_schema.tables WHERE table_schema = 'public'", String.class))
                 .contains("matches", "accepted_bets", "settlements", "outbox", "processed_events");
@@ -395,7 +399,8 @@ class SettlementPersistenceIT {
         assertThat(row).containsEntry("aggregate_id", bet.betId())
                 .containsEntry("topic", "bet.settled")
                 .containsEntry("message_key", bet.betId().toString())
-                .containsEntry("status", "PENDING");
+                .containsEntry("status", "PENDING")
+                .containsEntry("trace_context", null);
         BetSettledEvent event = EventJson.read((String) row.get("payload"), BetSettledEvent.class);
         assertThat(event.eventId()).isEqualTo(row.get("id"));
         assertThat(event.betId()).isEqualTo(bet.betId());
